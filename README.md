@@ -75,4 +75,4 @@ The Rust code is in `src-tauri/src` and the interface (React and TypeScript) is 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Momwhyareyouhere/Patch?tab=MIT-1-ov-file)
