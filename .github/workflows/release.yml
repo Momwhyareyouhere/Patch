@@ -41,8 +41,6 @@ jobs:
                 '- Removed the OpenCode provider',
                 '- The .deb and .rpm add Patch to the app menu and are now named `patch-editor`',
                 '',
-                '> **Do not use the v1.0.5 `.deb` or `.rpm`:** they use the same name as the standard Linux `patch` tool and can conflict with it. If you installed one, remove it and reinstall your distro\'s `patch` package. On Windows, uninstall v1.0.5 first, because the app is now named "Patch Editor".',
-                '',
                 '**Downloads**',
                 '- **Linux**: `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE)',
                 '- **Windows**: `-setup.exe` installer or `.msi`',
