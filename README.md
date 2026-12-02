@@ -38,6 +38,8 @@ Pre-built binaries are available on the [Releases](https://github.com/Momwhyarey
 - **Windows**: `-setup.exe` installer, `.msi`
 - **macOS**: `.dmg` for Apple Silicon (`aarch64`) and Intel (`x64`)
 
+> **Note:** the Windows and macOS builds have not been tested yet.
+
 Releases are built automatically by GitHub Actions when a version tag
 (for example `v1.0.5`) is pushed.
 

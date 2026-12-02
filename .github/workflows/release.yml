@@ -42,6 +42,8 @@ jobs:
                 '- **Windows**: `-setup.exe` installer or `.msi`',
                 '- **macOS**: `.dmg` (`aarch64` for Apple Silicon, `x64` for Intel)',
                 '',
+                '> **Note:** the Windows and macOS builds have not been tested yet. Please report any problems.',
+                '',
                 'The macOS and Windows builds are not code-signed yet. On macOS, right-click the app and choose Open the first time.',
               ].join('\n'),
             });
