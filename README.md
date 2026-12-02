@@ -34,9 +34,12 @@ A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + R
 
 Pre-built binaries are available on the [Releases](https://github.com/Momwhyareyouhere/Patch/releases) page.
 
-- **Linux**: `.AppImage`, `.deb`
+- **Linux**: `.AppImage`, `.deb`, `.rpm`
+- **Windows**: `-setup.exe` installer, `.msi`
+- **macOS**: `.dmg` for Apple Silicon (`aarch64`) and Intel (`x64`)
 
-> Windows and macOS builds not currently provided — run `npm run dist:win` on Windows or `npm run dist:mac` on macOS to build them.
+Releases are built automatically by GitHub Actions when a version tag
+(for example `v1.0.5`) is pushed.
 
 ## Usage
 
@@ -45,15 +48,14 @@ Requirements: Node.js, a Rust toolchain (`rustup`), and the
 (on Linux: `webkit2gtk-4.1`, `libsoup3`, `gtk3`).
 
 ```bash
-# Install dependencies
-npm install
-
-# Build and run (development)
-npm start
-
-# Package into a release binary
-npm run dist
+npm install      # once: install dependencies
+npm run build    # build the app
+npm start        # start it (rebuilds first if the code changed)
 ```
+
+The built app is `src-tauri/target/release/patch`. While working on Patch
+itself, `npm run dev` starts a development build that reloads when Rust
+code changes.
 
 ### Platform-specific builds
 

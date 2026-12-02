@@ -1,13 +1,14 @@
 {
   "name": "patch",
-  "version": "1.1.0",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "typecheck": "tsc --noEmit -p .",
-    "start": "tauri dev",
+    "build": "node scripts/app.mjs build",
+    "start": "node scripts/app.mjs start",
     "dev": "tauri dev",
+    "build:ui": "node build.mjs",
+    "typecheck": "tsc --noEmit -p .",
     "dist": "tauri build",
     "dist:linux": "tauri build --bundles appimage,deb",
     "dist:mac": "tauri build --bundles dmg",
