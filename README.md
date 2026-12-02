@@ -2,6 +2,8 @@
 
 A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + React UI.
 
+**[Read the docs](https://momwhyareyouhere.github.io/Patch/)**
+
 ## Features
 
 - File tree explorer with search, outline views, and file operations (copy/cut/paste/rename/delete)
@@ -15,7 +17,6 @@ A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + R
 - Plugin system with extensible API
 - Plugin detail tabs with rendered README, enable/disable toggle, and uninstall
 - Command palette (`Ctrl+Shift+P`), go to line (`Ctrl+G`), Zen mode
-- Problems panel for errors and warnings
 - File watcher with auto-refresh on external changes
 - Drag-and-drop file/folder import
 - Breadcrumbs navigation
@@ -25,10 +26,10 @@ A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + R
 - Text transformations (uppercase, lowercase, title case, UUID generation, format document)
 - Minimap and relative line numbers toggle
 - Hidden files toggle
-- Font customization (family, size, ligatures)
+- Adjustable font size, with ligatures
 - Multi-window support
 - Settings persistence, with the API key stored in the OS keyring
-- Keyboard shortcuts: `Ctrl+P` command palette, `Ctrl+G` go to line, `Ctrl+Shift+P` command palette, `Ctrl+K I` toggle AI, `Ctrl+K H` keyboard shortcuts
+- Keyboard shortcuts: `Ctrl+G` go to line, `Ctrl+Shift+P` command palette, `Ctrl+K I` toggle AI, `Ctrl+K Z` Zen mode
 
 ## Download
 
