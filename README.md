@@ -1,82 +1,77 @@
+<img src="assets/icon.svg" width="96" alt="">
+
 # Patch
 
-A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + React UI.
+A code editor for Linux, Windows and Mac, with a Rust backend.
 
-**[Read the docs](https://momwhyareyouhere.github.io/Patch/)**
+[Download](https://github.com/Momwhyareyouhere/Patch/releases/latest) | [Docs](https://momwhyareyouhere.github.io/Patch/) | [Report a bug](https://github.com/Momwhyareyouhere/Patch/issues)
 
-## Features
+![Patch with its own source code open](docs/patch.png)
 
-- File tree explorer with search, outline views, and file operations (copy/cut/paste/rename/delete)
-- Multi-tab editing with Monaco (VS Code's editor)
-- AI chat integration (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama, plus custom providers)
-- AI tool calling — read/write files, run commands, web search, and more
-- Built-in terminal (xterm.js + a native Rust PTY) with multi-tab support
-- Git integration (status, branch, log, stage, unstage, commit, push, pull, inline diff)
-- Fast search & replace across files (ripgrep's engine; respects `.gitignore`) with regex, match case, whole word, include/exclude globs, and context lines
-- Image preview
-- Plugin system with extensible API
-- Plugin detail tabs with rendered README, enable/disable toggle, and uninstall
-- Command palette (`Ctrl+Shift+P`), go to line (`Ctrl+G`), Zen mode
-- File watcher with auto-refresh on external changes
-- Drag-and-drop file/folder import
-- Breadcrumbs navigation
-- Welcome screen with recent folders
-- Rich status bar (language, position, word count, encoding, Git branch, clock)
-- Auto-save with configurable delay
-- Text transformations (uppercase, lowercase, title case, UUID generation, format document)
-- Minimap and relative line numbers toggle
-- Hidden files toggle
-- Adjustable font size, with ligatures
-- Multi-window support
-- Settings persistence, with the API key stored in the OS keyring
-- Keyboard shortcuts: `Ctrl+G` go to line, `Ctrl+Shift+P` command palette, `Ctrl+K I` toggle AI, `Ctrl+K Z` Zen mode
+Patch used to be an Electron app. Since 1.0.5 it's Rust and [Tauri](https://v2.tauri.app/), and the AppImage went from 271 MB to 87 MB. The .deb is under 9.
 
-## Download
+## What's in it
 
-Pre-built binaries are available on the [Releases](https://github.com/Momwhyareyouhere/Patch/releases) page.
+- **Editor:** Monaco, the same one that's inside VS Code. It's bundled, so it works offline.
+- **Search and replace:** across the whole folder, with regex and file filters. Skips what's in your `.gitignore`.
+- **Git:** see changes, stage, commit, push and pull.
+- **Terminal:** your normal shell, in as many tabs as you want.
+- **AI chat:** OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama or your own server. With tools on, it can read and write files without asking; it asks before running commands or deleting things.
+- **Plugins:** install them from inside Patch or [write your own](https://momwhyareyouhere.github.io/Patch/#plugin-dev) in JavaScript.
+- **Themes:** dark, light and high contrast, with any accent color.
 
-- **Linux**: `.AppImage`, `.deb`, `.rpm`
-- **Windows**: `-setup.exe` installer, `.msi`
-- **macOS**: `.dmg` for Apple Silicon (`aarch64`) and Intel (`x64`)
+## Install
 
-> **Note:** the Windows and macOS builds have not been tested yet.
+Get the file for your system from the [latest release](https://github.com/Momwhyareyouhere/Patch/releases/latest):
 
-Releases are built automatically by GitHub Actions when a version tag
-(for example `v1.0.6`) is pushed.
+| System | File |
+| --- | --- |
+| Debian, Ubuntu | `.deb` |
+| Fedora | `.rpm` |
+| Other Linux | `.AppImage` |
+| Windows | `-setup.exe` or `.msi` |
+| Mac | `aarch64.dmg` for Apple chips, `x64.dmg` for Intel |
 
-## Usage
+> [!NOTE]
+> The Windows and macOS builds haven't been tested yet, and they aren't signed, so expect a warning when you open them.
 
-Requirements: Node.js, a Rust toolchain (`rustup`), and the
-[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/)
-(on Linux: `webkit2gtk-4.1`, `libsoup3`, `gtk3`).
+The docs have [install steps for each system](https://momwhyareyouhere.github.io/Patch/#getting-started).
 
-```bash
-npm install      # once: install dependencies
-npm run build    # build the app
-npm start        # start it (rebuilds first if the code changed)
-npm run app:install   # Linux: add Patch to the app menu (app:uninstall removes it)
-```
+## Shortcuts to start with
 
-The built app is `src-tauri/target/release/patch-editor`. While working on Patch
-itself, `npm run dev` starts a development build that reloads when Rust
-code changes.
+| Keys | What happens |
+| --- | --- |
+| `Ctrl+O` | Open a folder |
+| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+F` | Search in files |
+| `` Ctrl+` `` | Terminal |
+| `Ctrl+K` then `I` | AI chat |
+| `Ctrl+,` | Settings |
 
-### Platform-specific builds
+[All shortcuts](https://momwhyareyouhere.github.io/Patch/#shortcuts). There's also a list of [things that don't work yet](https://momwhyareyouhere.github.io/Patch/#limits).
+
+## Build it yourself
+
+You need Node.js, Rust and the [system packages Tauri asks for](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-npm run dist:linux   # AppImage + .deb
-npm run dist:win     # Windows installer
-npm run dist:mac     # macOS DMG (requires macOS)
+git clone https://github.com/Momwhyareyouhere/Patch.git
+cd Patch
+npm install
+npm run build
+npm start
 ```
 
-## Tech Stack
+| Command | What it does |
+| --- | --- |
+| `npm start` | Starts Patch, and rebuilds first if the code changed |
+| `npm run dev` | Development build |
+| `npm run app:install` | Linux: adds your build to the app menu (`app:uninstall` removes it) |
+| `npm run dist:linux` | Makes an AppImage and a .deb |
+| `npm run dist:win` | Makes a Windows installer (run it on Windows) |
+| `npm run dist:mac` | Makes a .dmg (run it on a Mac) |
 
-- **Backend**: Rust + Tauri 2 (`src-tauri/`)
-- **Editor**: Monaco Editor (bundled locally, via `@monaco-editor/react`)
-- **UI**: React 19
-- **Terminal**: xterm.js + `portable-pty`
-- **Search**: `ignore` + `regex` crates (the engine behind ripgrep)
-- **Build**: esbuild, Tauri CLI
+The Rust code is in `src-tauri/src` and the interface (React and TypeScript) is in `src/renderer`. Pushing a version tag like `v1.0.7` builds and publishes a release for every system.
 
 ## License
 
