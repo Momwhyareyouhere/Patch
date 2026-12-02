@@ -6,7 +6,7 @@ A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + R
 
 - File tree explorer with search, outline views, and file operations (copy/cut/paste/rename/delete)
 - Multi-tab editing with Monaco (VS Code's editor)
-- AI chat integration (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, OpenCode, Ollama, plus custom providers)
+- AI chat integration (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama, plus custom providers)
 - AI tool calling — read/write files, run commands, web search, and more
 - Built-in terminal (xterm.js + a native Rust PTY) with multi-tab support
 - Git integration (status, branch, log, stage, unstage, commit, push, pull, inline diff)
@@ -41,7 +41,7 @@ Pre-built binaries are available on the [Releases](https://github.com/Momwhyarey
 > **Note:** the Windows and macOS builds have not been tested yet.
 
 Releases are built automatically by GitHub Actions when a version tag
-(for example `v1.0.5`) is pushed.
+(for example `v1.0.6`) is pushed.
 
 ## Usage
 
@@ -53,9 +53,10 @@ Requirements: Node.js, a Rust toolchain (`rustup`), and the
 npm install      # once: install dependencies
 npm run build    # build the app
 npm start        # start it (rebuilds first if the code changed)
+npm run app:install   # Linux: add Patch to the app menu (app:uninstall removes it)
 ```
 
-The built app is `src-tauri/target/release/patch`. While working on Patch
+The built app is `src-tauri/target/release/patch-editor`. While working on Patch
 itself, `npm run dev` starts a development build that reloads when Rust
 code changes.
 

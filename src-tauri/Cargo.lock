@@ -2922,8 +2922,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "patch"
-version = "1.0.5"
+name = "patch-editor"
+version = "1.0.6"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",

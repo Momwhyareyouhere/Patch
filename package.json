@@ -1,6 +1,6 @@
 {
   "name": "patch",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,9 @@
     "dist:linux": "tauri build --bundles appimage,deb",
     "dist:mac": "tauri build --bundles dmg",
     "dist:win": "tauri build --bundles nsis",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "app:install": "node scripts/app.mjs install",
+    "app:uninstall": "node scripts/app.mjs uninstall"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

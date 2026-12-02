@@ -186,11 +186,17 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
               onChange={(e) => {
                 const provider = e.target.value as AIProvider;
                 const preset = PROVIDER_PRESETS[provider];
-                updateAI('provider', provider);
-                updateAI('endpoint', preset.endpoint);
-                if (preset.models.length > 0) {
-                  updateAI('model', preset.models[0]);
-                }
+                // One update: separate calls each start from the old settings,
+                // so the last one would undo the others.
+                onChange({
+                  ...settings,
+                  ai: {
+                    ...settings.ai,
+                    provider,
+                    endpoint: preset.endpoint,
+                    model: preset.models[0] || settings.ai.model,
+                  },
+                });
               }}
             >
               <option value="openai">OpenAI</option>
@@ -198,7 +204,6 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
               <option value="openrouter">OpenRouter</option>
               <option value="gemini">Google Gemini</option>
               <option value="deepseek">DeepSeek</option>
-              <option value="opencode">OpenCode (via OpenRouter)</option>
               <option value="ollama">Ollama (Local)</option>
               <option value="custom">Custom</option>
             </select>

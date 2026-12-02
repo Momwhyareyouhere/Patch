@@ -27,8 +27,8 @@ fn default_settings() -> Value {
         "uiTheme": "dark", "accentColor": "#007acc",
         "showHiddenFiles": false, "recentFolders": [], "workspaceFolders": [], "zenMode": false,
         "ai": {
-            "provider": "opencode", "apiKey": "",
-            "endpoint": "https://opencode.ai/zen/v1/chat/completions", "model": "deepseek-v4-flash-free",
+            "provider": "openai", "apiKey": "",
+            "endpoint": "https://api.openai.com/v1/chat/completions", "model": "gpt-4o",
             "systemPrompt": "You are a concise AI coding assistant. Do the task and reply in as few words as possible. Never include \"how to run\" instructions, feature lists, pleasantries, or follow-up questions like \"let me know if you want changes\". Just state what was done and show the relevant code if needed. Use markdown only for code blocks — no headings, no lists, no formatting fluff.",
             "temperature": 0.7, "maxTokens": 4096, "toolsEnabled": true
         }
@@ -51,6 +51,17 @@ fn load(state: &AppState) -> Value {
             let key = keyring_entry().and_then(|e| e.get_password().ok()).unwrap_or_default();
             *state.saved_api_key.lock().unwrap() = Some(key.clone());
             ai.insert("apiKey".into(), json!(key));
+        }
+        // OpenCode was removed. Drop its key too, so it is never sent to another provider.
+        if ai.get("provider").and_then(Value::as_str) == Some("opencode") {
+            for (k, v) in [
+                ("provider", "openai"),
+                ("endpoint", "https://api.openai.com/v1/chat/completions"),
+                ("model", "gpt-4o"),
+                ("apiKey", ""),
+            ] {
+                ai.insert(k.into(), json!(v));
+            }
         }
     }
     settings

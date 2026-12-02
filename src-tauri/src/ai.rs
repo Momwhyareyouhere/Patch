@@ -186,12 +186,6 @@ async fn call_api(state: &AppState, p: &Provider<'_>, body: &Value) -> Result<Va
         "anthropic" => {
             req = req.header("x-api-key", p.api_key).header("anthropic-version", "2023-06-01");
         }
-        "opencode" => {
-            if !p.api_key.is_empty() {
-                req = req.bearer_auth(p.api_key);
-            }
-            req = req.header("HTTP-Referer", "http://localhost:5173").header("X-Title", "Patch AI");
-        }
         "ollama" if p.api_key.is_empty() => {}
         _ => req = req.bearer_auth(p.api_key),
     }
@@ -281,19 +275,15 @@ pub async fn ai_chat(
 ) -> Result<String, String> {
     let name = ai_settings.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
     let api_key = ai_settings.get("apiKey").and_then(Value::as_str).unwrap_or("").to_string();
-    let mut settings = ai_settings.clone();
 
-    if api_key.is_empty() && name != "ollama" && name != "opencode" {
+    if api_key.is_empty() && name != "ollama" {
         if name == "gemini" {
             return Ok("Gemini requires a free API key. Get one at https://aistudio.google.com/app/apikey".into());
         }
         return Ok("Please configure your API key in Settings → AI Configuration to use this provider.".into());
     }
-    if name == "opencode" && api_key.is_empty() {
-        settings["model"] = json!("deepseek-v4-flash-free");
-    }
 
-    let provider = Provider { settings: &settings, name: &name, api_key: &api_key };
+    let provider = Provider { settings: &ai_settings, name: &name, api_key: &api_key };
     let root = root_path.map(PathBuf::from);
     let result = if name == "anthropic" {
         chat_anthropic(&state, &provider, &messages, root.as_deref()).await
@@ -303,9 +293,6 @@ pub async fn ai_chat(
 
     result.map_err(|msg| {
         if msg.contains("API error 401") || msg.contains("Authentication") || msg.contains("API key") {
-            if name == "opencode" {
-                return "OpenCode models: deepseek-v4-flash-free works without a key. For Big Pickle get a free key at https://opencode.ai".to_string();
-            }
             return "Authentication failed. Check your API key in Settings → AI Configuration".to_string();
         }
         msg

@@ -85,6 +85,7 @@ const api: Api = {
   },
   app: {
     setTitle: (title) => call('app_set_title', { title }),
+    setTheme: (dark) => call('app_set_theme', { dark }),
   },
   settings: {
     load: () => call('settings_load'),

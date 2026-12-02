@@ -109,6 +109,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-hc');
     document.documentElement.classList.add('theme-' + settings.uiTheme);
+    window.api.app.setTheme(settings.uiTheme !== 'light');
     document.documentElement.style.setProperty('--accent', settings.accentColor);
     document.documentElement.style.setProperty('--status-bar-bg', settings.accentColor);
   }, [settings.uiTheme, settings.accentColor]);

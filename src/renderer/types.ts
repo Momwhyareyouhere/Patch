@@ -40,7 +40,7 @@ export interface SearchOptions {
   contextLines?: number;
 }
 
-export type AIProvider = 'openai' | 'anthropic' | 'openrouter' | 'opencode' | 'gemini' | 'deepseek' | 'ollama' | 'custom';
+export type AIProvider = 'openai' | 'anthropic' | 'openrouter' | 'gemini' | 'deepseek' | 'ollama' | 'custom';
 
 export interface AIProviderPreset {
   label: string;
@@ -68,15 +68,8 @@ export const PROVIDER_PRESETS: Record<AIProvider, AIProviderPreset> = {
   openrouter: {
     label: 'OpenRouter',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    models: ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5', 'meta-llama/llama-3.1-70b', 'opencode/big-pickle'],
+    models: ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5', 'meta-llama/llama-3.1-70b'],
     keyPlaceholder: 'sk-or-...',
-  },
-  opencode: {
-    label: 'OpenCode',
-    endpoint: 'https://opencode.ai/zen/v1/chat/completions',
-    models: ['big-pickle'],
-    keyPlaceholder: 'Free — no key needed',
-    noKeyRequired: true,
   },
   gemini: {
     label: 'Google Gemini',
@@ -166,10 +159,10 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   workspaceFolders: [],
   zenMode: false,
   ai: {
-    provider: 'opencode',
+    provider: 'openai',
     apiKey: '',
-    endpoint: 'https://opencode.ai/zen/v1/chat/completions',
-    model: 'deepseek-v4-flash-free',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    model: 'gpt-4o',
     systemPrompt: 'You are a concise AI coding assistant. Do the task and reply in as few words as possible. Never include "how to run" instructions, feature lists, pleasantries, or follow-up questions like "let me know if you want changes". Just state what was done and show the relevant code if needed. Use markdown only for code blocks — no headings, no lists, no formatting fluff.',
     temperature: 0.7,
     maxTokens: 4096,
@@ -289,6 +282,8 @@ export type DragDropEvent =
 export interface Api {
   app: {
     setTitle: (title: string) => Promise<void>;
+    /** Theme for native parts: dropdown lists, dialogs and the menu bar. */
+    setTheme: (dark: boolean) => Promise<void>;
   };
   dialog: { openFolder: () => Promise<string | null> };
   fs: {

@@ -24,6 +24,7 @@ pub fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let label = if n == 0 { "main".to_string() } else { format!("window-{n}") };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("Patch")
+        .theme(Some(tauri::Theme::Dark))
         .inner_size(1400.0, 900.0)
         .min_inner_size(800.0, 600.0)
         // Dark from the first frame, so the window never flashes white while loading.
@@ -43,6 +44,13 @@ pub fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 #[tauri::command]
 fn frontend_log(level: String, message: String) {
     eprintln!("[ui {level}] {message}");
+}
+
+/// Themes the native parts of the window (dropdown lists, dialogs, menu bar).
+#[tauri::command]
+fn app_set_theme(window: WebviewWindow, dark: bool) -> Result<(), String> {
+    let theme = if dark { tauri::Theme::Dark } else { tauri::Theme::Light };
+    window.set_theme(Some(theme)).map_err(util::err)
 }
 
 #[tauri::command]
@@ -75,6 +83,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             app_set_title,
+            app_set_theme,
             frontend_log,
             fsops::dialog_open_folder,
             fsops::fs_get_file_tree,

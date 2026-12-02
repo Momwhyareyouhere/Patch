@@ -1,6 +1,6 @@
 [package]
-name = "patch"
-version = "1.0.5"
+name = "patch-editor"
+version = "1.0.6"
 description = "A lightweight code editor"
 edition = "2021"
 rust-version = "1.80"

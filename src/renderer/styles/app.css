@@ -5,6 +5,8 @@
 }
 
 :root {
+  color-scheme: dark;
+  --sidebar-bg: var(--bg-sidebar);
   --bg-primary: #1e1e1e;
   --bg-secondary: #252526;
   --bg-tertiary: #2d2d2d;
@@ -33,6 +35,7 @@
 }
 
 .theme-light {
+  color-scheme: light;
   --bg-primary: #ffffff;
   --bg-secondary: #f3f3f3;
   --bg-tertiary: #ececec;
@@ -68,6 +71,16 @@
   --panel-bg: #0a0a0a;
   --input-bg: #222222;
 }
+
+/* The system web engine draws its own (often white) controls unless every
+   box has explicit colors. Classes below still override these. */
+input, textarea, select, option {
+  background-color: var(--input-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+}
+button { background: none; border: none; color: inherit; font-family: inherit; }
+input::placeholder, textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 
 html, body, #root {
   height: 100%;
@@ -2985,4 +2998,20 @@ h4.ai-md-heading, h5.ai-md-heading, h6.ai-md-heading { font-size: 12px; }
 .marketplace-repo-remove-btn:hover {
   color: var(--danger);
   background: rgba(244, 71, 71, 0.12);
+}
+
+/* Draw dropdowns ourselves: the native one can ignore the theme colors. */
+.settings-select, .ai-provider-select, .search-context-select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%),
+    linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  padding-right: 24px;
+}
+.settings-select option, .ai-provider-select option, .search-context-select option {
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
 }

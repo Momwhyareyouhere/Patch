@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Patch
+GenericName=Code Editor
+Comment=A lightweight code editor
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=Development;IDE;TextEditor;
+Keywords=code;editor;programming;text;
+StartupWMClass=patch-editor

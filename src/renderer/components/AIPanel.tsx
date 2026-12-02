@@ -10,7 +10,7 @@ interface Props {
 }
 
 const PROVIDER_LABELS: Record<AIProvider, string> = {
-  openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter', opencode: 'OpenCode', gemini: 'Gemini', deepseek: 'DeepSeek', ollama: 'Ollama', custom: 'Custom',
+  openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter', gemini: 'Gemini', deepseek: 'DeepSeek', ollama: 'Ollama', custom: 'Custom',
 };
 
 export default function AIPanel({ settings, rootPath, onSettingsChange, onInsertCode }: Props) {
@@ -102,7 +102,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
           value={settings.provider}
           onChange={(e) => handleProviderChange(e.target.value as AIProvider)}
         >
-          {(['openai', 'anthropic', 'openrouter', 'opencode', 'gemini', 'deepseek', 'ollama', 'custom'] as AIProvider[]).map((p) => (
+          {(['openai', 'anthropic', 'openrouter', 'gemini', 'deepseek', 'ollama', 'custom'] as AIProvider[]).map((p) => (
             <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>
           ))}
         </select>
@@ -126,7 +126,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
               <path d="M8 10h8M8 14h5" strokeLinecap="round" />
             </svg>
             <p>Ask me anything about your code</p>
-            {!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'opencode' && settings.provider !== 'gemini' && (
+            {!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'gemini' && (
               <p className="ai-panel-hint">
                 Set your {PROVIDER_LABELS[settings.provider]} API key in Settings → AI Configuration
               </p>
@@ -134,11 +134,6 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
             {settings.provider === 'ollama' && (
               <p className="ai-panel-hint">
                 Make sure Ollama is running locally (ollama serve)
-              </p>
-            )}
-            {settings.provider === 'opencode' && !settings.apiKey && (
-              <p className="ai-panel-hint">
-                Big Pickle — no key needed
               </p>
             )}
             {settings.provider === 'gemini' && !settings.apiKey && (
@@ -197,17 +192,17 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
         <textarea
           ref={inputRef}
           className="ai-textarea"
-          placeholder={settings.apiKey || settings.provider === 'ollama' || settings.provider === 'opencode' ? 'Ask AI...' : 'Configure API key in Settings first...'}
+          placeholder={settings.apiKey || settings.provider === 'ollama' ? 'Ask AI...' : 'Configure API key in Settings first...'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          disabled={loading || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'opencode')}
+          disabled={loading || (!settings.apiKey && settings.provider !== 'ollama')}
         />
         <button
           className="ai-send-btn"
           onClick={sendMessage}
-          disabled={!input.trim() || loading || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'opencode')}
+          disabled={!input.trim() || loading || (!settings.apiKey && settings.provider !== 'ollama')}
           title="Send (Enter)"
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
