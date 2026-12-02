@@ -273,13 +273,20 @@ export interface Problem {
 
 export interface GitFile {
   path: string;
+  /** One-letter summary for the file tree: M, A, D, R, C, U, ? or !!. */
   status: string;
+  /** Staged state (git porcelain column X); ' ' when nothing is staged. */
+  index: string;
+  /** Unstaged state (git porcelain column Y); ' ' when there are no unstaged changes. */
+  worktree: string;
 }
 
+export type DragDropEvent =
+  | { type: 'over' }
+  | { type: 'leave' }
+  | { type: 'drop'; paths: string[]; position: { x: number; y: number } };
+
 export interface Api {
-  file: {
-    getPath: (file: File) => string;
-  };
   app: {
     setTitle: (title: string) => Promise<void>;
   };
@@ -295,7 +302,9 @@ export interface Api {
     moveEntry: (srcPath: string, destDir: string) => Promise<{ path: string; name: string }>;
     searchFiles: (rootPath: string, query: string, pattern: string, options?: SearchOptions) => Promise<SearchResult[]>;
     getFileContent: (filePath: string) => Promise<string>;
-    copyFile: (src: string, dest: string) => Promise<boolean>;
+    /** Returns the path written, which gets a " copy" suffix if dest already exists. */
+    copyFile: (src: string, dest: string) => Promise<string>;
+    isDirectory: (path: string) => Promise<boolean>;
     watchFolder: (dirPath: string) => Promise<boolean>;
   };
   git: {
@@ -339,6 +348,8 @@ export interface Api {
     marketplaceAddRepo: (repo: string) => Promise<{ success: boolean; error?: string }>;
     marketplaceRemoveRepo: (repo: string) => Promise<{ success: boolean; error?: string }>;
   };
+  /** Files dragged onto the window from the OS. Returns an unsubscribe function. */
+  onDragDrop: (callback: (event: DragDropEvent) => void) => () => void;
   on: (channel: string, callback: (...args: any[]) => void) => void;
   removeAllListeners: (channel: string) => void;
 }

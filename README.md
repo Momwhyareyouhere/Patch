@@ -1,6 +1,6 @@
 # Patch
 
-A lightweight code editor built with Electron, Monaco Editor, and React.
+A lightweight, fast code editor: a Rust backend (Tauri) with a Monaco Editor + React UI.
 
 ## Features
 
@@ -8,9 +8,9 @@ A lightweight code editor built with Electron, Monaco Editor, and React.
 - Multi-tab editing with Monaco (VS Code's editor)
 - AI chat integration (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, OpenCode, Ollama, plus custom providers)
 - AI tool calling — read/write files, run commands, web search, and more
-- Built-in terminal (xterm.js + node-pty) with multi-tab support
+- Built-in terminal (xterm.js + a native Rust PTY) with multi-tab support
 - Git integration (status, branch, log, stage, unstage, commit, push, pull, inline diff)
-- Search & replace across files with regex, match case, whole word, exclude patterns, and context lines
+- Fast search & replace across files (ripgrep's engine; respects `.gitignore`) with regex, match case, whole word, include/exclude globs, and context lines
 - Image preview
 - Plugin system with extensible API
 - Plugin detail tabs with rendered README, enable/disable toggle, and uninstall
@@ -27,45 +27,50 @@ A lightweight code editor built with Electron, Monaco Editor, and React.
 - Hidden files toggle
 - Font customization (family, size, ligatures)
 - Multi-window support
-- Settings persistence with encrypted API key storage
+- Settings persistence, with the API key stored in the OS keyring
 - Keyboard shortcuts: `Ctrl+P` command palette, `Ctrl+G` go to line, `Ctrl+Shift+P` command palette, `Ctrl+K I` toggle AI, `Ctrl+K H` keyboard shortcuts
 
 ## Download
 
 Pre-built binaries are available on the [Releases](https://github.com/Momwhyareyouhere/Patch/releases) page.
 
-- **Linux**: `.AppImage`
+- **Linux**: `.AppImage`, `.deb`
 
 > Windows and macOS builds not currently provided — run `npm run dist:win` on Windows or `npm run dist:mac` on macOS to build them.
 
 ## Usage
 
+Requirements: Node.js, a Rust toolchain (`rustup`), and the
+[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/)
+(on Linux: `webkit2gtk-4.1`, `libsoup3`, `gtk3`).
+
 ```bash
 # Install dependencies
 npm install
 
-# Build and run
+# Build and run (development)
 npm start
 
-# Package into binary
+# Package into a release binary
 npm run dist
 ```
 
 ### Platform-specific builds
 
 ```bash
-npm run dist:linux   # AppImage
+npm run dist:linux   # AppImage + .deb
 npm run dist:win     # Windows installer
 npm run dist:mac     # macOS DMG (requires macOS)
 ```
 
 ## Tech Stack
 
-- **Framework**: Electron 42
-- **Editor**: Monaco Editor (via `@monaco-editor/react`)
+- **Backend**: Rust + Tauri 2 (`src-tauri/`)
+- **Editor**: Monaco Editor (bundled locally, via `@monaco-editor/react`)
 - **UI**: React 19
-- **Terminal**: xterm.js + node-pty
-- **Build**: esbuild, electron-builder
+- **Terminal**: xterm.js + `portable-pty`
+- **Search**: `ignore` + `regex` crates (the engine behind ripgrep)
+- **Build**: esbuild, Tauri CLI
 
 ## License
 

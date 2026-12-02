@@ -14,7 +14,7 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
   const [commitMsg, setCommitMsg] = useState('');
   const [statusText, setStatusText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState<string | null>(null);
-  const statusTimer = useRef<ReturnType<typeof setTimeout>>();
+  const statusTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const showStatus = useCallback((text: string) => {
     setStatusText(text);
@@ -64,8 +64,9 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
     showStatus(result);
   }, [rootPath, showStatus]);
 
-  const staged = gitFiles.filter((f) => f.status !== '?' && f.status !== '!' && f.status !== 'U');
-  const unstaged = gitFiles.filter((f) => f.status === '?' || f.status === '!' || f.status === 'U');
+  // A file can be in both lists: staged changes plus further unstaged edits.
+  const staged = gitFiles.filter((f) => f.index && !' ?!'.includes(f.index));
+  const unstaged = gitFiles.filter((f) => f.worktree && f.worktree !== ' ' && f.status !== '!!');
 
   const statusIcon = (s: string) => {
     if (s === '?') return <span className="git-status-u">U</span>;
@@ -122,7 +123,7 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
                     <path d="M4.646 4.646a.5.5 0 01.708 0L8 7.293l2.646-2.647a.5.5 0 01.708.708L8.707 8l2.647 2.646a.5.5 0 01-.708.708L8 8.707l-2.646 2.647a.5.5 0 01-.708-.708L7.293 8 4.646 5.354a.5.5 0 010-.708z" />
                   </svg>
                 </button>
-                {statusIcon(f.status)}
+                {statusIcon(f.index)}
                 <span className="git-file-name" onClick={() => loadDiff(f.path, true)}>{f.path.split('/').pop()}</span>
               </div>
               {diffOpen === f.path + 'true' && (
@@ -148,7 +149,7 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
                     <path d="M10.97 4.97a.75.75 0 011.06 0l3.5 3.5a.75.75 0 010 1.06l-3.5 3.5a.75.75 0 11-1.06-1.06l2.22-2.22H3.75a.75.75 0 010-1.5h9.44l-2.22-2.22a.75.75 0 010-1.06z" />
                   </svg>
                 </button>
-                {statusIcon(f.status)}
+                {statusIcon(f.worktree)}
                 <span className="git-file-name" onClick={() => loadDiff(f.path, false)}>{f.path.split('/').pop()}</span>
               </div>
               {diffOpen === f.path + 'false' && (
@@ -172,7 +173,7 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
         <button
           className="git-commit-btn"
           onClick={doCommit}
-          disabled={!commitMsg.trim() || gitFiles.length === 0}
+          disabled={!commitMsg.trim() || staged.length === 0}
         >
           Commit
         </button>

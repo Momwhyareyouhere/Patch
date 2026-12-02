@@ -70,7 +70,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
       setLoading(false);
       inputRef.current?.focus();
     }
-  }, [input, loading, messages, settings]);
+  }, [input, loading, messages, settings, rootPath]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -197,7 +197,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
         <textarea
           ref={inputRef}
           className="ai-textarea"
-          placeholder={settings.apiKey || settings.provider === 'ollama' ? 'Ask AI...' : 'Configure API key in Settings first...'}
+          placeholder={settings.apiKey || settings.provider === 'ollama' || settings.provider === 'opencode' ? 'Ask AI...' : 'Configure API key in Settings first...'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}

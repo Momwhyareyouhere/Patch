@@ -46,7 +46,6 @@ export default function App() {
   const autoSaveTimerRef = useRef<any>(null);
   const editorRef = useRef<any>(null);
   const gitIntervalRef = useRef<any>(null);
-  const dragCounter = useRef(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [pluginStates, setPluginStates] = useState<Record<string, boolean>>({});
   const [pluginViews, setPluginViews] = useState<PluginSidebarView[]>([]);
@@ -69,25 +68,33 @@ export default function App() {
   }, []);
 
   
+  // Until the saved settings are loaded, don't save: that would overwrite them with defaults.
+  const settingsLoadedRef = useRef(false);
   useEffect(() => {
     window.api.settings.load().then(async (s) => {
-      const merged = { ...DEFAULT_SETTINGS, ...s, ai: { ...DEFAULT_SETTINGS.ai, ...(s.ai || {}) } };
+      const merged: EditorSettings = { ...DEFAULT_SETTINGS, ...s, ai: { ...DEFAULT_SETTINGS.ai, ...(s?.ai || {}) } };
+      settingsLoadedRef.current = true;
       setSettings(merged);
       setShowHidden(merged.showHiddenFiles);
-      const folders = s.workspaceFolders && s.workspaceFolders.length > 0 ? s.workspaceFolders : s.recentFolders;
+      const folders = merged.workspaceFolders?.length ? merged.workspaceFolders : (merged.recentFolders || []);
       if (folders.length > 0) {
         const last = folders[0];
-        setRootPath(last);
-        const tree = await window.api.fs.getFileTree(last, s.showHiddenFiles);
-        setFileTree(tree);
-        addStatus(`Opened folder: ${last}`);
+        try {
+          const tree = await window.api.fs.getFileTree(last, merged.showHiddenFiles);
+          setRootPath(last);
+          setFileTree(tree);
+          addStatus(`Opened folder: ${last}`);
+        } catch {
+          // The folder was moved or deleted: stay on the welcome screen.
+        }
       }
     });
   }, []);
 
-  
+
   const saveSettingsRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (!settingsLoadedRef.current) return;
     if (saveSettingsRef.current) clearTimeout(saveSettingsRef.current);
     saveSettingsRef.current = setTimeout(() => {
       window.api.settings.save(settings);
@@ -207,7 +214,7 @@ export default function App() {
     if (existing) { setActiveTabPath(diffPath); return; }
     const [origInfo, modInfo] = await Promise.all([
       window.api.fs.readFile(originalPath),
-      modifiedPath.startsWith('output://') ? { content: modifiedPath.replace('output://', ''), language: 'plaintext' } : window.api.fs.readFile(modifiedPath),
+      modifiedPath.startsWith('output://') ? { content: modifiedPath.replace('output://', ''), language: 'plaintext', name: 'output', path: modifiedPath } : window.api.fs.readFile(modifiedPath),
     ]);
     const name = title || (origInfo.name.split('/').pop() || 'file') + ' ↔ ' + (modInfo.name.split('/').pop() || 'file');
     const diffTab: OpenTab = {
@@ -240,6 +247,7 @@ export default function App() {
     const tab = tabs.find((t) => t.path === filePath);
     if (!tab) return;
     if (saveFirst) await window.api.fs.writeFile(filePath, tab.content);
+    else if (tab.isDirty && !confirm(`"${tab.name}" has unsaved changes. Close it and discard them?`)) return;
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.path === filePath);
       const next = prev.filter((t) => t.path !== filePath);
@@ -291,13 +299,16 @@ export default function App() {
     });
   }, [settings]);
 
-  const goToLocation = useCallback((filePath: string, line?: number) => {
-    openFile(filePath);
-    if (line && editorRef.current) {
+  const goToLocation = useCallback(async (filePath: string, line?: number) => {
+    // Wait for the file to open; otherwise the jump lands in the previous editor.
+    await openFile(filePath);
+    if (line) {
       setTimeout(() => {
-        editorRef.current.revealLineInCenter(line);
-        editorRef.current.setPosition({ lineNumber: line, column: 1 });
-        editorRef.current.focus();
+        const editor = editorRef.current;
+        if (!editor) return;
+        editor.revealLineInCenter(line);
+        editor.setPosition({ lineNumber: line, column: 1 });
+        editor.focus();
       }, 100);
     }
   }, [openFile]);
@@ -323,11 +334,30 @@ export default function App() {
     addStatus(`Created directory: ${name}`);
   }, [refreshTree, addStatus]);
 
+  // True for the entry itself and, when it is a folder, everything inside it.
+  const isWithin = (path: string, entry: string) => path === entry || path.startsWith(entry + '/') || path.startsWith(entry + '\\');
+
+  // Point open tabs at the new location after a file or folder is renamed or moved.
+  const retargetTabs = useCallback((oldPath: string, newPath: string) => {
+    const remap = (p: string) => isWithin(p, oldPath) ? newPath + p.slice(oldPath.length) : p;
+    setTabs((prev) => prev.map((t) => {
+      if (!isWithin(t.path, oldPath)) return t;
+      const path = remap(t.path);
+      return { ...t, path, name: path.split(/[\\/]/).pop() || t.name };
+    }));
+    setActiveTabPath((p) => p && remap(p));
+  }, []);
+
   const deleteEntry = useCallback(async (entryPath: string) => {
-    await window.api.fs.deleteEntry(entryPath);
-    setTabs((prev) => prev.filter((t) => t.path !== entryPath));
-    if (activeTabPath === entryPath) {
-      const remaining = tabs.filter((t) => t.path !== entryPath);
+    try {
+      await window.api.fs.deleteEntry(entryPath);
+    } catch (e: any) {
+      alert(`Delete failed: ${e.message}`);
+      return;
+    }
+    const remaining = tabs.filter((t) => !isWithin(t.path, entryPath));
+    setTabs(remaining);
+    if (activeTabPath && isWithin(activeTabPath, entryPath)) {
       setActiveTabPath(remaining.length > 0 ? remaining[remaining.length - 1].path : null);
     }
     await refreshTree();
@@ -335,20 +365,30 @@ export default function App() {
   }, [refreshTree, addStatus, tabs, activeTabPath]);
 
   const renameEntry = useCallback(async (oldPath: string, newName: string) => {
-    const result = await window.api.fs.renameEntry(oldPath, newName);
-    setTabs((prev) => prev.map((t) => t.path === oldPath ? { ...t, path: result.path, name: result.name } : t));
-    if (activeTabPath === oldPath) setActiveTabPath(result.path);
+    let result;
+    try {
+      result = await window.api.fs.renameEntry(oldPath, newName);
+    } catch (e: any) {
+      alert(`Rename failed: ${e.message}`);
+      return;
+    }
+    retargetTabs(oldPath, result.path);
     await refreshTree();
     addStatus(`Renamed to: ${result.name}`);
-  }, [refreshTree, addStatus, activeTabPath]);
+  }, [refreshTree, addStatus, retargetTabs]);
 
   const moveFile = useCallback(async (srcPath: string, destDir: string) => {
-    const result = await window.api.fs.moveEntry(srcPath, destDir);
-    setTabs((prev) => prev.map((t) => t.path === srcPath ? { ...t, path: result.path, name: result.name } : t));
-    if (activeTabPath === srcPath) setActiveTabPath(result.path);
+    let result;
+    try {
+      result = await window.api.fs.moveEntry(srcPath, destDir);
+    } catch (e: any) {
+      alert(`Move failed: ${e.message}`);
+      return;
+    }
+    retargetTabs(srcPath, result.path);
     await refreshTree();
     addStatus(`Moved: ${result.name}`);
-  }, [refreshTree, addStatus, activeTabPath]);
+  }, [refreshTree, addStatus, retargetTabs]);
 
   const toggleHidden = useCallback(() => {
     setShowHidden((v) => {
@@ -428,7 +468,7 @@ export default function App() {
       if (isCtrl && e.key === 'w') { e.preventDefault(); closeActiveTab(); return; }
       if (isCtrl && e.shiftKey && (e.key === 'M' || e.key === 'm')) { e.preventDefault(); setShowProblems((v) => !v); return; }
       if (isCtrl && e.shiftKey && (e.key === 'J' || e.key === 'j')) { e.preventDefault(); setSidebarView('plugins'); setSidebarVisible(true); return; }
-      if (isCtrl && e.key === 'k') { e.preventDefault(); const handler = (e2: KeyboardEvent) => { window.removeEventListener('keydown', handler); if (e2.key === 'i' || e2.key === 'I') setShowAI((v) => !v); else if (e2.key === 'h' || e2.key === 'H') setShowCommandPalette(true); }; window.addEventListener('keydown', handler); return; }
+      if (isCtrl && e.key === 'k') { e.preventDefault(); const handler = (e2: KeyboardEvent) => { window.removeEventListener('keydown', handler); if (e2.key === 'i' || e2.key === 'I') setShowAI((v) => !v); else if (e2.key === 'h' || e2.key === 'H') setShowCommandPalette(true); else if (e2.key === 'z' || e2.key === 'Z') setZenMode((v) => !v); }; window.addEventListener('keydown', handler); return; }
       if (e.key === 'Escape') { setShowCommandPalette(false); setShowSettings(false); setShowAI(false); return; }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -472,62 +512,38 @@ export default function App() {
   }, [refreshTree]);
 
   
+  // Files dragged in from the OS: onto the sidebar copies them into the open
+  // folder; anywhere else opens the file, or the folder as the workspace.
   useEffect(() => {
-    const onDragEnter = (e: DragEvent) => {
-      e.preventDefault();
-      dragCounter.current++;
-      if (e.dataTransfer?.types.includes('Files')) setDragOver(true);
-    };
-    const onDragLeave = (e: DragEvent) => {
-      e.preventDefault();
-      dragCounter.current--;
-      if (dragCounter.current <= 0) { dragCounter.current = 0; setDragOver(false); }
-    };
-    const onDragOver = (e: DragEvent) => {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    };
-    const onDrop = async (e: DragEvent) => {
-      e.preventDefault();
-      dragCounter.current = 0;
+    return window.api.onDragDrop(async (event) => {
+      if (event.type === 'over') { setDragOver(true); return; }
       setDragOver(false);
-      const file = e.dataTransfer?.files?.[0];
-      if (!file) return;
+      if (event.type !== 'drop') return;
+      const filePath = event.paths[0];
+      if (!filePath) return;
       try {
-        const filePath = window.api.file.getPath(file);
-        if (!filePath) return;
-
-        const target = e.target as HTMLElement;
-        const onSidebar = target.closest('.sidebar');
+        const target = document.elementFromPoint(event.position.x, event.position.y);
+        const onSidebar = target?.closest('.sidebar');
+        const isDir = await window.api.fs.isDirectory(filePath);
 
         if (rootPath && onSidebar) {
-          const name = decodeURIComponent(filePath.split('/').pop() || 'untitled');
-          const dest = rootPath.endsWith('/') ? rootPath + name : rootPath + '/' + name;
-          await window.api.fs.copyFile(filePath, dest);
+          const name = filePath.split(/[\\/]/).pop() || 'untitled';
+          const sep = rootPath.includes('\\') && !rootPath.includes('/') ? '\\' : '/';
+          const dest = rootPath.endsWith(sep) ? rootPath + name : rootPath + sep + name;
+          const written = await window.api.fs.copyFile(filePath, dest);
           await refreshTree();
-          await openFile(dest);
-          addStatus(`Copied: ${name}`);
+          if (!isDir) await openFile(written);
+          addStatus(`Copied: ${written.split(/[\\/]/).pop()}`);
+        } else if (isDir) {
+          loadFolder(filePath);
         } else {
-          try {
-            await window.api.fs.getFileTree(filePath, true);
-            loadFolder(filePath);
-          } catch {
-            openFile(filePath);
-          }
+          openFile(filePath);
         }
-      } catch {}
-    };
-    document.addEventListener('dragenter', onDragEnter);
-    document.addEventListener('dragleave', onDragLeave);
-    document.addEventListener('dragover', onDragOver);
-    document.addEventListener('drop', onDrop);
-    return () => {
-      document.removeEventListener('dragenter', onDragEnter);
-      document.removeEventListener('dragleave', onDragLeave);
-      document.removeEventListener('dragover', onDragOver);
-      document.removeEventListener('drop', onDrop);
-    };
-  }, [loadFolder, openFile]);
+      } catch (e: any) {
+        addStatus(`Drop failed: ${e.message}`);
+      }
+    });
+  }, [rootPath, loadFolder, openFile, refreshTree, addStatus]);
 
   
   const commands: Command[] = [

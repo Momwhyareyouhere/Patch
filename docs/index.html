@@ -43,7 +43,7 @@
 
 <div class="hero" id="hero">
   <h1><span>Patch</span></h1>
-  <p>A lightweight, extensible code editor built on Electron &amp; Monaco.</p>
+  <p>A lightweight, extensible code editor built on Rust (Tauri) &amp; Monaco.</p>
 </div>
 
 <h2 id="about">About Patch</h2>
@@ -54,7 +54,7 @@
   <div class="feature-card"><h4>Plugin System</h4><p>Extend with custom sidebar panels, commands, shell integration, and Monaco extensions.</p></div>
   <div class="feature-card"><h4>Extension Marketplace</h4><p>Browse, install, and manage plugins from built-in and custom repositories.</p></div>
   <div class="feature-card"><h4>AI Chat</h4><p>Built-in AI assistant with multi-provider support (OpenAI, Anthropic, OpenRouter, Ollama, and more).</p></div>
-  <div class="feature-card"><h4>Integrated Terminal</h4><p>Full xterm terminal with <code>node-pty</code>, supports multiple tabs.</p></div>
+  <div class="feature-card"><h4>Integrated Terminal</h4><p>Full xterm terminal backed by a native Rust PTY, supports multiple tabs.</p></div>
   <div class="feature-card"><h4>Git Integration</h4><p>View changed files, stage/unstage, commit, push, pull — all from the sidebar.</p></div>
   <div class="feature-card"><h4>Cross-file Search</h4><p>Search &amp; replace across files with regex, match case, whole word, exclude patterns, and context lines.</p></div>
   <div class="feature-card"><h4>File Management</h4><p>Create, rename, delete, move files and folders. Drag-and-drop support. Hidden file toggling.</p></div>
@@ -304,7 +304,7 @@ npm run dist:win        # NSIS installer</code></pre>
 </table>
 
 <h2 id="terminal">Integrated Terminal</h2>
-<p class="lead">Full terminal experience powered by xterm.js and node-pty. Toggle with <kbd>Ctrl+`</kbd>.</p>
+<p class="lead">Full terminal experience powered by xterm.js and a native Rust PTY. Toggle with <kbd>Ctrl+`</kbd>.</p>
 
 <h3>Features</h3>
 <ul>
