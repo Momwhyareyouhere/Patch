@@ -15,7 +15,7 @@ interface TermTab {
   container: HTMLDivElement;
   alive: boolean;
   cleanup?: () => void;
-  resizeHandler?: () => void;
+  observer?: ResizeObserver;
 }
 
 let termIdCounter = 0;
@@ -28,6 +28,8 @@ export default function TerminalPanel({ visible, onToggle }: Props) {
 
   const spawnTermProcess = useCallback((tab: TermTab) => {
     window.api.terminal.create(tab.id).then(() => {
+      // The shell starts at 80x24: tell it the real size.
+      window.api.terminal.resize(tab.id, tab.term.cols, tab.term.rows);
       tab.term.write('\x1b[38;5;83mTerminal ready\x1b[0m\r\n');
     });
 
@@ -86,16 +88,19 @@ export default function TerminalPanel({ visible, onToggle }: Props) {
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(container);
-    requestAnimationFrame(() => fitAddon.fit());
+    term.onResize(({ cols, rows }) => { window.api.terminal.resize(id, cols, rows); });
 
     const tab: TermTab = {
       id, name: name || `Terminal ${tabsRef.current.length + 1}`,
       term, fitAddon, container, alive: true,
     };
 
-    const resizeHandler = () => fitAddon.fit();
-    window.addEventListener('resize', resizeHandler);
-    tab.resizeHandler = resizeHandler;
+    // Fits on every size change. A hidden terminal has no size, so it is left alone.
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth > 0 && container.clientHeight > 0) fitAddon.fit();
+    });
+    observer.observe(container);
+    tab.observer = observer;
 
     tabsRef.current = [...tabsRef.current, tab];
     setTabs(tabsRef.current);
@@ -117,7 +122,7 @@ export default function TerminalPanel({ visible, onToggle }: Props) {
 
   const fitActive = useCallback(() => {
     const active = tabsRef.current.find((t) => t.id === activeId);
-    if (active) requestAnimationFrame(() => active.fitAddon.fit());
+    if (active) requestAnimationFrame(() => { if (active.container.clientHeight > 0) active.fitAddon.fit(); });
   }, [activeId]);
 
   useEffect(() => {
@@ -136,7 +141,7 @@ export default function TerminalPanel({ visible, onToggle }: Props) {
     const tab = tabsRef.current.find((t) => t.id === id);
     if (!tab) return;
     if (tab.cleanup) tab.cleanup();
-    if (tab.resizeHandler) window.removeEventListener('resize', tab.resizeHandler);
+    tab.observer?.disconnect();
     window.api.terminal.kill(id);
     tab.term.dispose();
     tab.container.remove();

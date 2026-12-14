@@ -1,6 +1,6 @@
 [package]
 name = "patch-editor"
-version = "1.0.6"
+version = "1.0.7"
 description = "A lightweight code editor"
 edition = "2021"
 rust-version = "1.80"
@@ -23,6 +23,24 @@ portable-pty = "0.9"
 base64 = "0.22"
 dirs = "6"
 open = "5"
+trash = "5"
+toml = "0.8"
+serde_yaml_ng = "0.10"
+# Syntax checks for languages whose own tools are not installed.
+tree-sitter = "0.25"
+tree-sitter-python = "0.23"
+tree-sitter-bash = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-go = "0.23"
+tree-sitter-rust = "0.23"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.23"
+tree-sitter-lua = "0.2"
+tree-sitter-html = "0.23"
+tree-sitter-kotlin-ng = "1.1"
+tree-sitter-swift = "0.7"
+tree-sitter-dart = "0.3"
+sqlparser = { version = "0.64", default-features = false, features = ["std", "recursive-protection"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [profile.dev]

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { baseName } from '../utils/paths';
 import type { EditorSettings, AISettings, AIProvider } from '../types';
-import { PROVIDER_PRESETS } from '../types';
+import { PROVIDER_PRESETS, withEndpoint, withKey, withProvider } from '../types';
 
 interface Props {
   settings: EditorSettings;
@@ -185,18 +186,7 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
               value={settings.ai.provider}
               onChange={(e) => {
                 const provider = e.target.value as AIProvider;
-                const preset = PROVIDER_PRESETS[provider];
-                // One update: separate calls each start from the old settings,
-                // so the last one would undo the others.
-                onChange({
-                  ...settings,
-                  ai: {
-                    ...settings.ai,
-                    provider,
-                    endpoint: preset.endpoint,
-                    model: preset.models[0] || settings.ai.model,
-                  },
-                });
+                onChange({ ...settings, ai: withProvider(settings.ai, provider) });
               }}
             >
               <option value="openai">OpenAI</option>
@@ -215,7 +205,7 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
               type="text"
               className="settings-text-input"
               value={settings.ai.endpoint}
-              onChange={(e) => updateAI('endpoint', e.target.value)}
+              onChange={(e) => onChange({ ...settings, ai: withEndpoint(settings.ai, e.target.value) })}
               placeholder={PROVIDER_PRESETS[settings.ai.provider]?.endpoint || 'https://api.example.com/v1/chat/completions'}
             />
           </div>
@@ -226,9 +216,10 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
               type="password"
               className="settings-text-input"
               value={settings.ai.apiKey}
-              onChange={(e) => updateAI('apiKey', e.target.value)}
-              placeholder={PROVIDER_PRESETS[settings.ai.provider]?.keyPlaceholder || 'sk-...'}
+              onChange={(e) => onChange({ ...settings, ai: withKey(settings.ai, e.target.value) })}
+              placeholder={settings.ai.provider === 'custom' ? 'API key, if the server needs one' : PROVIDER_PRESETS[settings.ai.provider]?.keyPlaceholder || 'sk-...'}
             />
+            <p className="settings-hint">Each address has its own key. Changing the address never sends this key to the new one.</p>
           </div>
 
           <div className="settings-group">
@@ -247,6 +238,7 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
                 ))}
               </datalist>
             </div>
+            <ModelPicker key={settings.ai.provider + settings.ai.endpoint} ai={settings.ai} onPick={(model) => updateAI('model', model)} />
           </div>
 
           <div className="settings-group">
@@ -308,8 +300,8 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
             </label>
             {settings.ai.toolsEnabled && (
               <p className="settings-hint">
-                The AI can read/write files and list directories automatically.
-                Running shell commands requires your approval each time.
+                The AI can read and write files in the open folder. Anything outside it,
+                hidden files, commands, deleting and web searches need your approval each time.
               </p>
             )}
           </div>
@@ -324,6 +316,36 @@ export default function SettingsPanel({ settings, onChange, onClose, isOpen }: P
         </div>
       </div>
     </div>
+  );
+}
+
+function ModelPicker({ ai, onPick }: { ai: AISettings; onPick: (model: string) => void }) {
+  const [models, setModels] = useState<string[] | null>(null);
+  const [status, setStatus] = useState('');
+
+  const load = async () => {
+    setStatus('Loading...');
+    try {
+      const list = await window.api.ai.models(ai);
+      setModels(list);
+      setStatus(list.length === 0 ? 'The provider listed no models' : '');
+    } catch (e: any) {
+      setStatus(e.message);
+    }
+  };
+
+  return (
+    <>
+      {models && models.length > 0 ? (
+        <select className="settings-select" value={models.includes(ai.model) ? ai.model : ''} onChange={(e) => onPick(e.target.value)}>
+          <option value="" disabled>Choose a model...</option>
+          {models.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      ) : (
+        <button className="marketplace-repo-add-btn" onClick={load}>Show available models</button>
+      )}
+      {status && <p className="settings-hint">{status}</p>}
+    </>
   );
 }
 
@@ -369,7 +391,7 @@ function WorkspaceFoldersSection({ folders, onChange }: { folders: string[]; onC
         ) : (
           folders.map((f) => (
             <div key={f} className="settings-repo-item">
-              <span className="settings-repo-name">{f.split('/').pop()} — <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{f}</span></span>
+              <span className="settings-repo-name">{baseName(f)} — <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{f}</span></span>
               <button className="settings-repo-remove-btn" onClick={() => removeFolder(f)} title="Remove">
                 <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
                   <path d="M4.646 4.646a.5.5 0 01.708 0L8 7.293l2.646-2.647a.5.5 0 01.708.708L8.707 8l2.647 2.646a.5.5 0 01-.708.708L8 8.707l-2.646 2.647a.5.5 0 01-.708-.708L7.293 8 4.646 5.354a.5.5 0 010-.708z" />

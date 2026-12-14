@@ -60,10 +60,10 @@ const api: Api = {
   fs: {
     getFileTree: (dirPath, showHidden) => call('fs_get_file_tree', { dirPath, showHidden: !!showHidden }),
     readFile: (filePath) => call('fs_read_file', { filePath }),
-    writeFile: (filePath, content) => call('fs_write_file', { filePath, content }),
+    writeFile: (filePath, content, expected) => call('fs_write_file', { filePath, content, expected: expected ?? null }),
     createFile: (dirPath, name) => call('fs_create_file', { dirPath, name }),
     createDirectory: (parentPath, name) => call('fs_create_directory', { parentPath, name }),
-    deleteEntry: (entryPath) => call('fs_delete_entry', { entryPath }),
+    deleteEntry: (entryPath, permanent) => call('fs_delete_entry', { entryPath, permanent: !!permanent }),
     renameEntry: (oldPath, newName) => call('fs_rename_entry', { oldPath, newName }),
     moveEntry: (srcPath, destDir) => call('fs_move_entry', { srcPath, destDir }),
     searchFiles: (rootPath, query, pattern, options) => call('fs_search_files', { rootPath, query, pattern, options }),
@@ -80,12 +80,20 @@ const api: Api = {
     unstage: (dir, filePath) => call('git_unstage', { dir, filePath }),
     commit: (dir, message) => call('git_commit', { dir, message }),
     diff: (dir, filePath, staged) => call('git_diff', { dir, filePath, staged }),
-    push: (dir) => call('git_push', { dir }),
-    pull: (dir) => call('git_pull', { dir }),
+    push: (dir, login) => call('git_push', { dir, login: login ?? null }),
+    pull: (dir, login) => call('git_pull', { dir, login: login ?? null }),
   },
   app: {
     setTitle: (title) => call('app_set_title', { title }),
     setTheme: (dark) => call('app_set_theme', { dark }),
+    confirm: (title, message, ok) => call('app_confirm', { title, message, ok }),
+    alert: (title, message) => call('app_alert', { title, message }),
+    setUnsaved: (names) => call('app_set_unsaved', { names }),
+  },
+  check: {
+    syntax: (filePath, language, content) => call('check_syntax', { filePath, language, content }),
+    project: (root, trusted) => call('check_project', { root, trusted }),
+    imports: (filePath, imports) => call('check_imports', { filePath, imports }),
   },
   settings: {
     load: () => call('settings_load'),
@@ -116,6 +124,7 @@ const api: Api = {
   },
   ai: {
     chat: (messages, aiSettings, rootPath) => call('ai_chat', { messages, aiSettings, rootPath: rootPath ?? null }),
+    models: (aiSettings) => call('ai_models', { aiSettings }),
     loadMessages: () => call('ai_load_messages'),
     saveMessages: (messages) => call('ai_save_messages', { messages }),
   },

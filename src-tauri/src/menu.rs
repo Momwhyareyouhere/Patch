@@ -115,7 +115,15 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         "app-new-window" => {
             let _ = crate::create_window(app);
         }
-        "app-quit" => app.exit(0),
+        "app-quit" => {
+            let names = crate::dialogs::unsaved(app, None);
+            match focused_window(app) {
+                Some(window) if !names.is_empty() => {
+                    crate::dialogs::ask_then(window, names, "Quit", |w| w.app_handle().exit(0));
+                }
+                _ => app.exit(0),
+            }
+        }
         "app-about" => {
             let version = app.package_info().version.to_string();
             app.dialog()
@@ -129,7 +137,15 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             let Some(window) = focused_window(app) else { return };
             match id {
                 "app-reload" => {
-                    let _ = window.eval("location.reload()");
+                    let names = crate::dialogs::unsaved(app, Some(window.label()));
+                    let reload = |w: WebviewWindow| {
+                        let _ = w.eval("location.reload()");
+                    };
+                    if names.is_empty() {
+                        reload(window);
+                    } else {
+                        crate::dialogs::ask_then(window, names, "Reload", reload);
+                    }
                 }
                 #[cfg(debug_assertions)]
                 "app-devtools" => {

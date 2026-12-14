@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { baseName, relativePath } from '../utils/paths';
 import type { SearchResult, SearchOptions } from '../types';
 
 interface Props {
@@ -74,6 +75,8 @@ export default function SearchPanel({ rootPath, onOpenFile, onGoToLocation }: Pr
     performSearch(query, pattern, optsRef.current);
   }, [query, pattern, performSearch]);
 
+  const replaceError = (e: any) => e.message === 'CHANGED_ON_DISK' ? 'The file changed while replacing.' : e.message;
+
   const replaceInFile = useCallback(async (filePath: string) => {
     if (!query.trim() || !replaceText.trim()) return;
     setReplacing(filePath);
@@ -82,11 +85,13 @@ export default function SearchPanel({ rootPath, onOpenFile, onGoToLocation }: Pr
       const regex = buildSearchRegex(query, optsRef.current);
       const newContent = content.replace(regex, replaceText);
       if (newContent !== content) {
-        await window.api.fs.writeFile(filePath, newContent);
+        await window.api.fs.writeFile(filePath, newContent, content);
         const res = await window.api.fs.searchFiles(rootPath, query, pattern, optsRef.current);
         setResults(res);
       }
-    } catch {}
+    } catch (e: any) {
+      window.api.app.alert('Replace failed', `${filePath}\n\n${replaceError(e)}`);
+    }
     setReplacing(null);
   }, [query, replaceText, rootPath, pattern]);
 
@@ -96,13 +101,17 @@ export default function SearchPanel({ rootPath, onOpenFile, onGoToLocation }: Pr
     setReplacing('all');
     try {
       const regex = buildSearchRegex(query, optsRef.current);
+      const failed: string[] = [];
       for (const filePath of files) {
-        const content = await window.api.fs.getFileContent(filePath);
-        const newContent = content.replace(regex, replaceText);
-        if (newContent !== content) {
-          await window.api.fs.writeFile(filePath, newContent);
+        try {
+          const content = await window.api.fs.getFileContent(filePath);
+          const newContent = content.replace(regex, replaceText);
+          if (newContent !== content) await window.api.fs.writeFile(filePath, newContent, content);
+        } catch (e: any) {
+          failed.push(`${filePath}: ${replaceError(e)}`);
         }
       }
+      if (failed.length) window.api.app.alert('Some files were not changed', failed.slice(0, 8).join('\n') + (failed.length > 8 ? `\nand ${failed.length - 8} more` : ''));
       const res = await window.api.fs.searchFiles(rootPath, query, pattern, optsRef.current);
       setResults(res);
     } catch {}
@@ -217,8 +226,8 @@ export default function SearchPanel({ rootPath, onOpenFile, onGoToLocation }: Pr
         {!isSearching && Object.keys(groupedResults).map((filePath) => (
           <div key={filePath} className="search-file-group">
             <div className="search-file-header" onClick={() => onOpenFile(filePath)}>
-              <span className="search-file-name">{filePath.split('/').pop()}</span>
-              <span className="search-file-path">{filePath.replace(rootPath, '')}</span>
+              <span className="search-file-name">{baseName(filePath)}</span>
+              <span className="search-file-path">{relativePath(filePath, rootPath)}</span>
               <span className="search-file-count">{groupedResults[filePath].length}</span>
             </div>
             {groupedResults[filePath].slice(0, 10).map((r, i) => (

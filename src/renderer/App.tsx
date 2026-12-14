@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { baseName } from './utils/paths';
 import type { FileNode, OpenTab, EditorSettings, Command, SidebarView, Problem, GitFile, PluginInfo, PatchAPI, PluginSidebarView } from './types';
-import { DEFAULT_SETTINGS } from './types';
+import { DEFAULT_SETTINGS, withLoadedKeys } from './types';
 import FileExplorer from './components/FileExplorer';
 import SearchPanel from './components/SearchPanel';
 import OutlinePanel from './components/OutlinePanel';
@@ -19,6 +20,11 @@ import MarketplacePanel from './components/MarketplacePanel';
 import { createPatchAPI, executePluginCode, executePluginModule } from './pluginApi';
 import type { PluginHost } from './pluginApi';
 
+async function hashText(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export default function App() {
   const [rootPath, setRootPath] = useState<string | null>(null);
   const [fileTree, setFileTree] = useState<FileNode[]>([]);
@@ -34,6 +40,9 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showTerminal, setShowTerminal] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
+  // They share one place at the bottom, so opening one closes the other.
+  useEffect(() => { if (showProblems) setShowTerminal(false); }, [showProblems]);
+  useEffect(() => { if (showTerminal) setShowProblems(false); }, [showTerminal]);
   const [editorLine, setEditorLine] = useState(1);
   const [editorColumn, setEditorColumn] = useState(1);
   const [zenMode, setZenMode] = useState(false);
@@ -43,7 +52,7 @@ export default function App() {
   const [showHidden, setShowHidden] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [pluginCommands, setPluginCommands] = useState<Command[]>([]);
-  const autoSaveTimerRef = useRef<any>(null);
+  const autoSaveTimersRef = useRef(new Map<string, any>());
   const editorRef = useRef<any>(null);
   const gitIntervalRef = useRef<any>(null);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -73,10 +82,11 @@ export default function App() {
   useEffect(() => {
     window.api.settings.load().then(async (s) => {
       const merged: EditorSettings = { ...DEFAULT_SETTINGS, ...s, ai: { ...DEFAULT_SETTINGS.ai, ...(s?.ai || {}) } };
+      merged.ai = withLoadedKeys(merged.ai);
       settingsLoadedRef.current = true;
       setSettings(merged);
       setShowHidden(merged.showHiddenFiles);
-      const folders = merged.workspaceFolders?.length ? merged.workspaceFolders : (merged.recentFolders || []);
+      const folders = s?.workspaceFolders ?? merged.recentFolders;
       if (folders.length > 0) {
         const last = folders[0];
         try {
@@ -92,6 +102,107 @@ export default function App() {
   }, []);
 
 
+  const setPluginEnabled = useCallback((id: string, enabled: boolean) => {
+    setPluginStates((prev) => ({ ...prev, [id]: enabled }));
+    setSettings((s) => {
+      const others = s.disabledPlugins.filter((d) => d !== id);
+      return { ...s, disabledPlugins: enabled ? others : [...others, id] };
+    });
+  }, []);
+
+  /** Runs plugins, asking first about any whose code is new or has changed. */
+  const runPlugins = useCallback(async (list: PluginInfo[], api: PatchAPI) => {
+    const { approvedPlugins: approved, disabledPlugins: disabled } = settingsRef.current;
+    for (const p of list) {
+      if (!p.enabled || disabled.includes(p.id)) continue;
+      const code = await window.api.plugins.read(p.path);
+      if (!code) continue;
+      // init.js is the user's own file.
+      if (p.type === 'init') { executePluginCode(code, api); continue; }
+      const hash = await hashText(code);
+      if (approved[p.id] !== hash) {
+        const changed = p.id in approved;
+        const ok = await window.api.app.confirm(
+          changed ? 'Plugin changed' : 'New plugin',
+          `"${p.name}" ${changed ? 'has changed since you allowed it' : 'has not run before'}.\n\nPlugins can read and change your files and run commands. Only allow it if you trust it.`,
+          'Allow',
+        );
+        if (!ok) { setPluginEnabled(p.id, false); continue; }
+        setSettings((s) => ({ ...s, approvedPlugins: { ...s.approvedPlugins, [p.id]: hash } }));
+      }
+      const stop = executePluginModule(code, api);
+      if (stop) stopPluginsRef.current.push(stop);
+    }
+  }, [setPluginEnabled]);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const stopPluginsRef = useRef<(() => void)[]>([]);
+  const pluginRunRef = useRef(0);
+  const reloadQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  /** Stops all plugins and starts the enabled ones again, one reload at a time. */
+  const reloadPlugins = useCallback(() => {
+    reloadQueueRef.current = reloadQueueRef.current.then(async () => {
+      const list = await window.api.plugins.scan();
+      setPlugins(list);
+      setPluginStates(Object.fromEntries(list.map((p) => [p.id, !settingsRef.current.disabledPlugins.includes(p.id)])));
+      // A plugin that is gone loses its permission, however it was removed.
+      const gone = Object.keys(settingsRef.current.approvedPlugins).filter((id) => !list.some((p) => p.id === id));
+      if (gone.length > 0) {
+        setSettings((s) => ({ ...s, approvedPlugins: Object.fromEntries(Object.entries(s.approvedPlugins).filter(([id]) => !gone.includes(id))) }));
+      }
+      for (const stop of stopPluginsRef.current.splice(0)) {
+        try { stop(); } catch (e) { console.error('Plugin stop error:', e); }
+      }
+      setPluginViews([]);
+      setPluginCommands([]);
+      // A stopped plugin that is still busy can't add anything anymore.
+      const run = ++pluginRunRef.current;
+      const current = () => run === pluginRunRef.current;
+      const views = new Set<string>();
+      const { api, host } = createPatchAPI({
+        editorRef, tabsRef, activeTabPathRef, rootPathRef, addStatus, fileTreeRef, openOutputTab,
+        setCommands: (update) => { if (current()) setPluginCommands(update); },
+        registerSidebarView: (view) => {
+          if (!current()) return;
+          views.add(view.id);
+          registerSidebarView(view);
+        },
+      });
+      pluginHostRef.current = host;
+      (window as any).patch = api;
+      await runPlugins(list, api);
+      // Leave the sidebar of a plugin that is gone.
+      const own = ['explorer', 'search', 'git', 'outline', 'marketplace', 'plugins'];
+      setSidebarView((v) => (own.includes(v) || views.has(v) ? v : 'plugins'));
+    }).catch((e) => console.error('Plugin reload error:', e));
+  }, [addStatus, runPlugins]);
+
+  // Reloading waits for the next render, so it sees the settings that were just changed.
+  const [pluginReload, setPluginReload] = useState(0);
+  const reloadPluginsSoon = useCallback(() => setPluginReload((n) => n + 1), []);
+  useEffect(() => { if (pluginReload > 0) reloadPlugins(); }, [pluginReload]);
+
+  /** Drops what was decided about a plugin, so it has to be allowed again. */
+  const forgetPlugin = useCallback((id: string) => {
+    setSettings((s) => {
+      const { [id]: _, ...approvedPlugins } = s.approvedPlugins;
+      return { ...s, approvedPlugins, disabledPlugins: s.disabledPlugins.filter((d) => d !== id) };
+    });
+  }, []);
+
+  /** Every install asks, even if the same plugin was allowed before. */
+  const pluginInstalled = useCallback((id: string) => {
+    forgetPlugin(id);
+    reloadPluginsSoon();
+  }, [forgetPlugin, reloadPluginsSoon]);
+
+  const togglePlugin = useCallback((id: string, enabled: boolean) => {
+    setPluginEnabled(id, enabled);
+    reloadPluginsSoon();
+  }, [setPluginEnabled, reloadPluginsSoon]);
+
   const saveSettingsRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!settingsLoadedRef.current) return;
@@ -102,7 +213,7 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
-    const name = activeTab ? activeTab.name : (rootPath ? rootPath.split('/').pop() || 'Patch' : 'Patch');
+    const name = activeTab ? activeTab.name : (rootPath ? baseName(rootPath) || 'Patch' : 'Patch');
     window.api.app.setTitle(name + ' - Patch');
   }, [activeTab, rootPath]);
 
@@ -120,37 +231,9 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const list = await window.api.plugins.scan();
-      setPlugins(list);
-      const states: Record<string, boolean> = {};
-      list.forEach((p) => { states[p.id] = true; });
-      setPluginStates(states);
-
-      const { api, host } = createPatchAPI({
-        editorRef,
-        tabsRef,
-        activeTabPathRef,
-        rootPathRef,
-        addStatus,
-        setCommands: setPluginCommands,
-        fileTreeRef,
-        openOutputTab,
-        registerSidebarView,
-      });
-      pluginHostRef.current = host;
-
-      (window as any).patch = api;
-
-      for (const p of list) {
-        if (!p.enabled) continue;
-        const code = await window.api.plugins.read(p.path);
-        if (!code) continue;
-        if (p.type === 'init') {
-          executePluginCode(code, api);
-        } else {
-          executePluginModule(code, api);
-        }
-      }
+      // Changes made before the settings are in place would be overwritten by them.
+      while (!settingsLoadedRef.current) await new Promise((r) => setTimeout(r, 20));
+      reloadPluginsSoon();
     })();
   }, []);
 
@@ -169,9 +252,173 @@ export default function App() {
     return () => { if (gitIntervalRef.current) clearInterval(gitIntervalRef.current); };
   }, [rootPath]);
 
+  // Tabs such as diffs and plugin pages are not files.
+  const isRealFile = (t: OpenTab) => !/^(output|diff|plugin-info):\/\//.test(t.path);
+
+  const updateTabs = useCallback((fn: (tabs: OpenTab[]) => OpenTab[]) => {
+    tabsRef.current = fn(tabsRef.current);
+    setTabs(fn);
+  }, []);
+
+  // Saves of the same file run one after another.
+  const savingRef = useRef(new Map<string, Promise<unknown>>());
+  const saveFailedRef = useRef(new Set<string>());
+
+  /** Saves one tab and returns whether its text is now on disk. */
+  const saveTab = useCallback((filePath: string, auto = false): Promise<boolean> => {
+    const run = async () => {
+      const tab = tabsRef.current.find((t) => t.path === filePath);
+      if (!tab || !isRealFile(tab) || tab.readOnly) return false;
+      if (auto && !tab.isDirty) return true;
+      const { content } = tab;
+      try {
+        try {
+          await window.api.fs.writeFile(filePath, content, tab.savedContent);
+        } catch (e: any) {
+          if (e.message !== 'CHANGED_ON_DISK') throw e;
+          if (auto) { addStatus(`Not auto-saved: ${tab.name} was changed by another program`); return false; }
+          const overwrite = await window.api.app.confirm(
+            'File changed',
+            `"${tab.name}" was changed or deleted by another program. Saving replaces it with your version.`,
+            'Replace',
+          );
+          if (!overwrite) return false;
+          await window.api.fs.writeFile(filePath, content);
+        }
+      } catch (e: any) {
+        // Auto save tries again after every edit: report a problem only once.
+        if (!auto || !saveFailedRef.current.has(filePath)) {
+          window.api.app.alert('Save failed', `"${tab.name}" was not saved.\n\n${e.message}`);
+        }
+        saveFailedRef.current.add(filePath);
+        return false;
+      }
+      saveFailedRef.current.delete(filePath);
+      updateTabs((prev) => prev.map((t) =>
+        t.path === filePath ? { ...t, savedContent: content, isDirty: t.content !== content } : t
+      ));
+      return true;
+    };
+    const result = (savingRef.current.get(filePath) || Promise.resolve()).then(run);
+    savingRef.current.set(filePath, result.catch(() => {}));
+    return result;
+  }, [addStatus, updateTabs]);
+
+  // Show changes made by other programs, but never replace unsaved edits.
+  const reloadingRef = useRef<'no' | 'yes' | 'again'>('no');
+  const reloadChangedTabs = useCallback(async () => {
+    if (reloadingRef.current !== 'no') { reloadingRef.current = 'again'; return; }
+    do {
+      reloadingRef.current = 'yes';
+      for (const tab of tabsRef.current) {
+        if (!isRealFile(tab) || tab.isDirty || tab.language === 'image') continue;
+        try {
+          const info = await window.api.fs.readFile(tab.path);
+          if (info.content === tab.savedContent) continue;
+          updateTabs((prev) => prev.map((t) =>
+            t.path === tab.path && !t.isDirty && t.savedContent === tab.savedContent
+              ? { ...t, content: info.content, savedContent: info.content, readOnly: info.readOnly } : t
+          ));
+        } catch {
+          // Deleted or unreadable: keep the text so it can still be saved.
+        }
+      }
+    } while ((reloadingRef.current as string) === 'again');
+    reloadingRef.current = 'no';
+  }, [updateTabs]);
+
+  // Problems in the whole folder, checked when it is opened and after each save.
+  const [projectProblems, setProjectProblems] = useState<Problem[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [checkStatus, setCheckStatus] = useState('');
+  const checkRef = useRef({ running: false, again: false, asking: false, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  const trustedRef = useRef(settings.trustedFolders);
+  trustedRef.current = settings.trustedFolders;
+
+  const checkProject = useCallback(async () => {
+    const state = checkRef.current;
+    const root = rootPathRef.current;
+    if (!root || !settingsLoadedRef.current) return;
+    if (state.running) { state.again = true; return; }
+    state.running = true;
+    setChecking(true);
+    try {
+      let result = await window.api.check.project(root, trustedRef.current[root] === true);
+      if (result.needs_trust.length > 0 && trustedRef.current[root] === undefined && !state.asking) {
+        state.asking = true;
+        const names = result.needs_trust.join(' and ');
+        const trust = await window.api.app.confirm(
+          'Check this folder?',
+          `Finding ${names} problems in "${baseName(root)}" can run code from the folder, such as build scripts.\n\nOnly allow it if you trust the code. Patch asks once for each folder.`,
+          'Check automatically',
+        ).finally(() => { state.asking = false; });
+        setSettings((s) => ({ ...s, trustedFolders: { ...s.trustedFolders, [root]: trust } }));
+        if (trust) result = await window.api.check.project(root, true);
+      }
+      if (rootPathRef.current === root) {
+        setProjectProblems(result.problems.map(({ file_path, ...p }) => ({ ...p, filePath: file_path })));
+        setCheckStatus(result.failed.join('. '));
+      }
+    } catch (e: any) {
+      setCheckStatus(e.message);
+    } finally {
+      state.running = false;
+      setChecking(false);
+      if (state.again || rootPathRef.current !== root) {
+        state.again = false;
+        checkSoon();
+      }
+    }
+  }, []);
+  const checkSoon = useCallback(() => {
+    clearTimeout(checkRef.current.timer);
+    checkRef.current.timer = setTimeout(() => checkProject(), 1000);
+  }, [checkProject]);
+  useEffect(() => {
+    setProjectProblems([]);
+    setCheckStatus('');
+    if (rootPath) checkSoon();
+  }, [rootPath, checkSoon]);
+  const savedVersions = tabs.map((t) => `${t.path}\n${t.savedContent.length}\n${t.isDirty}`).join('\n\n');
+  const lastSavedRef = useRef(new Map<string, string>());
+  useEffect(() => {
+    let saved = false;
+    for (const t of tabsRef.current) {
+      const before = lastSavedRef.current.get(t.path);
+      if (before !== undefined && before !== t.savedContent) saved = true;
+      lastSavedRef.current.set(t.path, t.savedContent);
+    }
+    if (saved) checkSoon();
+  }, [savedVersions, checkSoon]);
+
+  const listedProblems = useMemo(() => {
+    const open = problems.filter((p) => tabs.some((t) => t.path === p.filePath));
+    const seen = new Set(open.map((p) => `${p.filePath}:${p.line}:${p.column}`));
+    // An open Python file is checked as you type, so its saved problems are old news.
+    const live = new Set(tabs.filter((t) => t.language === 'python').map((t) => t.path));
+    return [...open, ...projectProblems.filter((p) => !live.has(p.filePath) && !seen.has(`${p.filePath}:${p.line}:${p.column}`))];
+  }, [problems, projectProblems, tabs]);
+
+  const updateProblems = useCallback((path: string, found: Problem[]) => {
+    setProblems((prev) => [...prev.filter((p) => p.filePath !== path), ...found]);
+  }, []);
+
   const loadFolder = useCallback(async (path: string) => {
+    if (path === rootPathRef.current) return;
+    const dirty = tabsRef.current.filter((t) => t.isDirty);
+    if (dirty.length > 0 && !(await window.api.app.confirm(
+      'Unsaved changes',
+      `Opening another folder closes these files. You will lose their unsaved changes:\n\n${dirty.map((t) => t.name).join('\n')}`,
+      'Open without saving',
+    ))) return;
+    let tree: FileNode[];
+    try {
+      tree = await window.api.fs.getFileTree(path, showHidden);
+    } catch (e: any) {
+      window.api.app.alert('Could not open folder', e.message);
+      return;
+    }
     setRootPath(path);
-    const tree = await window.api.fs.getFileTree(path, showHidden);
     setFileTree(tree);
     setTabs([]);
     setActiveTabPath(null);
@@ -182,6 +429,35 @@ export default function App() {
     });
     addStatus(`Opened folder: ${path}`);
   }, [addStatus, showHidden]);
+
+  /** Takes a folder off the list. Closing the current one opens the next, or the welcome screen. */
+  const closeFolder = useCallback(async (path: string) => {
+    if (path === rootPathRef.current) {
+      const dirty = tabsRef.current.filter((t) => t.isDirty);
+      if (dirty.length > 0 && !(await window.api.app.confirm(
+        'Unsaved changes',
+        `Closing this folder closes these files. You will lose their unsaved changes:\n\n${dirty.map((t) => t.name).join('\n')}`,
+        'Close without saving',
+      ))) return;
+      let next: string | null = null;
+      let tree: FileNode[] = [];
+      for (const folder of settings.workspaceFolders.filter((f) => f !== path)) {
+        try {
+          tree = await window.api.fs.getFileTree(folder, showHidden);
+          next = folder;
+          break;
+        } catch {
+          // Moved or deleted: try the one after it.
+        }
+      }
+      setRootPath(next);
+      setFileTree(tree);
+      setTabs([]);
+      setActiveTabPath(null);
+    }
+    setSettings((s) => ({ ...s, workspaceFolders: s.workspaceFolders.filter((f) => f !== path) }));
+    addStatus(`Closed folder: ${baseName(path)}`);
+  }, [addStatus, showHidden, settings.workspaceFolders]);
 
   const openFolder = useCallback(async () => {
     const path = await window.api.dialog.openFolder();
@@ -201,12 +477,12 @@ export default function App() {
     const info = await window.api.fs.readFile(filePath);
     const newTab: OpenTab = {
       path: info.path, name: info.name, language: info.language,
-      content: info.content, savedContent: info.content, isDirty: false,
+      content: info.content, savedContent: info.content, isDirty: false, readOnly: info.readOnly,
     };
     setTabs((prev) => [...prev, newTab]);
     setActiveTabPath(filePath);
     pluginHostRef.current?.emit('file:open', filePath, info);
-    addStatus(`Opened: ${info.name}`);
+    addStatus(info.readOnly && info.language !== 'image' ? `Read-only: ${info.name} is not UTF-8 text` : `Opened: ${info.name}`);
   }, [tabs, addStatus]);
 
   const openDiff = useCallback(async (originalPath: string, modifiedPath: string, title?: string) => {
@@ -217,7 +493,7 @@ export default function App() {
       window.api.fs.readFile(originalPath),
       modifiedPath.startsWith('output://') ? { content: modifiedPath.replace('output://', ''), language: 'plaintext', name: 'output', path: modifiedPath } : window.api.fs.readFile(modifiedPath),
     ]);
-    const name = title || (origInfo.name.split('/').pop() || 'file') + ' ↔ ' + (modInfo.name.split('/').pop() || 'file');
+    const name = title || (origInfo.name || 'file') + ' ↔ ' + (modInfo.name || 'file');
     const diffTab: OpenTab = {
       path: diffPath,
       name,
@@ -238,67 +514,62 @@ export default function App() {
         const ws = s.workspaceFolders.includes(path) ? s.workspaceFolders : [...s.workspaceFolders, path];
         return { ...s, workspaceFolders: ws };
       });
-      addStatus(`Added folder to workspace: ${path.split('/').pop()}`);
+      addStatus(`Added folder to workspace: ${baseName(path)}`);
     } else if (path && !rootPath) {
       loadFolder(path);
     }
   }, [rootPath, loadFolder, addStatus]);
 
   const closeTab = useCallback(async (filePath: string, saveFirst?: boolean) => {
-    const tab = tabs.find((t) => t.path === filePath);
+    const tab = tabsRef.current.find((t) => t.path === filePath);
     if (!tab) return;
-    if (saveFirst) await window.api.fs.writeFile(filePath, tab.content);
-    else if (tab.isDirty && !confirm(`"${tab.name}" has unsaved changes. Close it and discard them?`)) return;
+    if (saveFirst) { if (!(await saveTab(filePath))) return; }
+    else if (tab.isDirty && !(await window.api.app.confirm('Unsaved changes', `"${tab.name}" has unsaved changes. You will lose them.`, 'Close without saving'))) return;
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.path === filePath);
       const next = prev.filter((t) => t.path !== filePath);
-      if (activeTabPath === filePath) {
+      if (activeTabPathRef.current === filePath) {
         if (next.length === 0) setActiveTabPath(null);
         else if (idx < next.length) setActiveTabPath(next[idx].path);
         else setActiveTabPath(next[next.length - 1].path);
       }
       return next;
     });
-  }, [tabs, activeTabPath]);
+  }, [saveTab]);
 
   const saveFile = useCallback(async () => {
-    if (!activeTab) return;
-    if (activeTab.path.startsWith('output://')) return;
-    await window.api.fs.writeFile(activeTab.path, activeTab.content);
-    setTabs((prev) => prev.map((t) =>
-      t.path === activeTab.path ? { ...t, savedContent: t.content, isDirty: false } : t
-    ));
+    if (!activeTab || !isRealFile(activeTab)) return;
+    if (activeTab.readOnly) {
+      if (activeTab.language !== 'image') addStatus('Not saved: this file is not UTF-8 text, so it is read-only');
+      return;
+    }
+    if (!(await saveTab(activeTab.path))) return;
     pluginHostRef.current?.emit('file:save', activeTab.path, activeTab.content);
     addStatus(`Saved: ${activeTab.name}`);
-  }, [activeTab, addStatus]);
+  }, [activeTab, addStatus, saveTab]);
 
   const saveAllFiles = useCallback(async () => {
-    const dirtyTabs = tabs.filter((t) => t.isDirty && !t.path.startsWith('output://'));
-    for (const tab of dirtyTabs) {
-      await window.api.fs.writeFile(tab.path, tab.content);
+    let saved = 0;
+    for (const tab of tabsRef.current.filter((t) => t.isDirty && isRealFile(t))) {
+      if (await saveTab(tab.path)) saved++;
     }
-    setTabs((prev) => prev.map((t) => ({ ...t, savedContent: t.content, isDirty: false })));
-    addStatus(`Saved ${dirtyTabs.length} file(s)`);
-  }, [tabs, addStatus]);
+    addStatus(`Saved ${saved} file(s)`);
+  }, [addStatus, saveTab]);
 
   const updateTabContent = useCallback((filePath: string, content: string) => {
-    setTabs((prev) => {
-      const updated = prev.map((t) =>
-        t.path === filePath ? { ...t, content, isDirty: content !== t.savedContent } : t
-      );
-      const changed = updated.find((t) => t.path === filePath);
-      if (changed && settings.autoSave && changed.isDirty) {
-        if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = setTimeout(async () => {
-          await window.api.fs.writeFile(filePath, content);
-          setTabs((prev2) => prev2.map((t) =>
-            t.path === filePath ? { ...t, savedContent: content, isDirty: false } : t
-          ));
-        }, settings.autoSaveDelay);
-      }
-      return updated;
-    });
-  }, [settings]);
+    setTabs((prev) => prev.map((t) =>
+      t.path === filePath ? { ...t, content, isDirty: content !== t.savedContent } : t
+    ));
+    const timers = autoSaveTimersRef.current;
+    clearTimeout(timers.get(filePath));
+    timers.delete(filePath);
+    if (settings.autoSave) {
+      timers.set(filePath, setTimeout(() => {
+        timers.delete(filePath);
+        saveTab(filePath, true);
+      }, settings.autoSaveDelay));
+    }
+  }, [settings, saveTab]);
 
   const goToLocation = useCallback(async (filePath: string, line?: number) => {
     // Wait for the file to open; otherwise the jump lands in the previous editor.
@@ -350,20 +621,29 @@ export default function App() {
   }, []);
 
   const deleteEntry = useCallback(async (entryPath: string) => {
+    const name = entryPath.split(/[\\/]/).pop();
+    if (!(await window.api.app.confirm('Delete', `Move "${name}" to the trash?`, 'Move to trash'))) return;
     try {
       await window.api.fs.deleteEntry(entryPath);
     } catch (e: any) {
-      alert(`Delete failed: ${e.message}`);
-      return;
+      if (!(await window.api.app.confirm('Delete', `"${name}" could not be moved to the trash:\n${e.message}\n\nDelete it for good? This cannot be undone.`, 'Delete for good'))) return;
+      try {
+        await window.api.fs.deleteEntry(entryPath, true);
+      } catch (e2: any) {
+        window.api.app.alert('Delete failed', e2.message);
+        refreshTree();
+        return;
+      }
     }
-    const remaining = tabs.filter((t) => !isWithin(t.path, entryPath));
+    const remaining = tabsRef.current.filter((t) => !isWithin(t.path, entryPath));
     setTabs(remaining);
-    if (activeTabPath && isWithin(activeTabPath, entryPath)) {
+    const active = activeTabPathRef.current;
+    if (active && isWithin(active, entryPath)) {
       setActiveTabPath(remaining.length > 0 ? remaining[remaining.length - 1].path : null);
     }
     await refreshTree();
     addStatus('Deleted');
-  }, [refreshTree, addStatus, tabs, activeTabPath]);
+  }, [refreshTree, addStatus]);
 
   const renameEntry = useCallback(async (oldPath: string, newName: string) => {
     let result;
@@ -459,6 +739,8 @@ export default function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCtrl = e.ctrlKey || e.metaKey;
 
+      // A browser reload would throw away unsaved changes.
+      if (e.key === 'F5' || (isCtrl && (e.key === 'r' || e.key === 'R'))) e.preventDefault();
       if (isCtrl && e.shiftKey && (e.key === 'P' || e.key === 'p')) { e.preventDefault(); setShowCommandPalette(true); return; }
       if (isCtrl && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); setSidebarView('search'); setSidebarVisible(true); return; }
       if (isCtrl && e.key === ',') { e.preventDefault(); setShowSettings(true); return; }
@@ -507,10 +789,21 @@ export default function App() {
 
   
   useEffect(() => {
-    const handler = () => refreshTree();
+    const handler = () => { refreshTree(); reloadChangedTabs(); };
     window.api.on('fs-file-changed', handler);
-    return () => window.api.removeAllListeners('fs-file-changed');
-  }, [refreshTree]);
+    // Files outside the folder, or in hidden folders, are not watched.
+    window.addEventListener('focus', reloadChangedTabs);
+    return () => {
+      window.api.removeAllListeners('fs-file-changed');
+      window.removeEventListener('focus', reloadChangedTabs);
+    };
+  }, [refreshTree, reloadChangedTabs]);
+
+  // Rust asks about these before it closes, reloads or quits.
+  const unsavedNames = tabs.filter((t) => t.isDirty).map((t) => t.name).join('\n');
+  useEffect(() => {
+    window.api.app.setUnsaved(unsavedNames ? unsavedNames.split('\n') : []);
+  }, [unsavedNames]);
 
   
   // Files dragged in from the OS: onto the sidebar copies them into the open
@@ -560,6 +853,7 @@ export default function App() {
     { id: 'zen-mode', label: 'Toggle Zen Mode', shortcut: 'Ctrl+K Z', action: () => setZenMode((v) => !v) },
     { id: 'go-to-line', label: 'Go to Line', shortcut: 'Ctrl+G', action: () => { const l = prompt('Line:'); if (l) goToLine(parseInt(l)); } },
     { id: 'show-outline', label: 'Show Outline', shortcut: 'Ctrl+Shift+O', action: () => { setSidebarView('outline'); setSidebarVisible(true); } },
+    { id: 'close-folder', label: 'Close Folder', action: () => { if (rootPath) closeFolder(rootPath); } },
     { id: 'show-problems', label: 'Show Problems', shortcut: 'Ctrl+Shift+M', action: () => setShowProblems((v) => !v) },
     { id: 'toggle-ai', label: 'Toggle AI Chat', shortcut: 'Ctrl+K I', action: () => setShowAI((v) => !v) },
     { id: 'toggle-plugins', label: 'Toggle Plugins Panel', shortcut: 'Ctrl+Shift+J', action: () => { setSidebarView('plugins'); setSidebarVisible(true); } },
@@ -663,7 +957,7 @@ export default function App() {
                   <svg viewBox="0 0 16 16" width="14" height="14" fill="#dcb67a">
                     <path d="M.5 3.5a2 2 0 012-2h3.672a2 2 0 011.414.586l.828.828A2 2 0 009.828 3h3.672a2 2 0 012 2v7a2 2 0 01-2 2H2.5a2 2 0 01-2-2V3.5z" />
                   </svg>
-                  <span>{folder.split('/').pop()}</span>
+                  <span>{baseName(folder)}</span>
                 </div>
               ))}
             </div>
@@ -784,29 +1078,9 @@ export default function App() {
             <PluginPanel
               plugins={plugins}
               pluginStates={pluginStates}
-              onToggle={(id, enabled) => setPluginStates((prev) => ({ ...prev, [id]: enabled }))}
+              onToggle={togglePlugin}
               onOpenPlugin={openPluginTab}
-              onReload={async () => {
-                const list = await window.api.plugins.scan();
-                setPlugins(list);
-                const states: Record<string, boolean> = {};
-                list.forEach((p) => { states[p.id] = pluginStates[p.id] !== false; });
-                setPluginStates(states);
-                setPluginViews([]);
-                setPluginCommands([]);
-                const { api, host } = createPatchAPI({
-                  editorRef, tabsRef, activeTabPathRef, rootPathRef, addStatus, setCommands: setPluginCommands, fileTreeRef, openOutputTab, registerSidebarView,
-                });
-                pluginHostRef.current = host;
-                (window as any).patch = api;
-                for (const p of list) {
-                  if (pluginStates[p.id] === false) continue;
-                  const code = await window.api.plugins.read(p.path);
-                  if (!code) continue;
-                  if (p.type === 'init') executePluginCode(code, api);
-                  else executePluginModule(code, api);
-                }
-              }}
+              onReload={reloadPluginsSoon}
             />
           ) : sidebarView === 'explorer' ? (
             <FileExplorer
@@ -815,7 +1089,7 @@ export default function App() {
               onDelete={deleteEntry} onRename={renameEntry}
               onMoveFile={moveFile} onRefresh={refreshTree}
               activeFilePath={activeTabPath} gitFiles={gitFiles}
-              workspaceFolders={allRootFolders} onSwitchRoot={loadFolder}
+              workspaceFolders={allRootFolders} onSwitchRoot={loadFolder} onCloseRoot={closeFolder}
               onOpenDiff={openDiff} diffCompare={diffCompare}
               onSetDiffCompare={setDiffCompare}
             />
@@ -833,21 +1107,14 @@ export default function App() {
           ) : sidebarView === 'search' ? (
             <SearchPanel rootPath={rootPath} onOpenFile={openFile} onGoToLocation={goToLocation} isActive={sidebarView === 'search'} />
           ) : sidebarView === 'marketplace' ? (
-            <MarketplacePanel onRefreshPlugins={async () => {
-              const list = await window.api.plugins.scan();
-              setPlugins(list);
-            }} onOpenPlugin={async (plugin) => {
+            <MarketplacePanel installed={plugins} onInstalled={pluginInstalled} onOpenPlugin={async (plugin) => {
               let readme = '';
               try {
                 readme = await window.api.plugins.marketplaceReadme(plugin.repo, plugin.id) || '';
               } catch {}
-              const installed = plugins.some((p) => p.id === plugin.id);
-              const installedPlugin = plugins.find((p) => p.id === plugin.id);
               const data = JSON.stringify({
                 isMarketplace: true,
                 ...plugin,
-                installed,
-                dirPath: installedPlugin?.dirPath || '',
                 readme,
               });
               const path = 'plugin-info://marketplace-' + plugin.id;
@@ -893,38 +1160,30 @@ export default function App() {
                 {activeTab ? (
                   <Editor
                     key={`${activeTab.path}`} tab={activeTab} onChange={updateTabContent}
-                    settings={settings} editorRef={editorRef}
+                    settings={settings} editorRef={editorRef} onProblems={updateProblems}
                     onCursorChange={(line, col) => { setEditorLine(line); setEditorColumn(col); }}
                     pluginStates={pluginStates}
-                    onPluginToggle={(id, enabled) => setPluginStates((prev) => ({ ...prev, [id]: enabled }))}
+                    onPluginToggle={togglePlugin}
+                    plugins={plugins}
                     onPluginUninstall={async (plugin) => {
-                      if (!plugin.dirPath || !confirm(`Uninstall "${plugin.name}"?`)) return;
+                      if (!plugin.dirPath || !(await window.api.app.confirm('Uninstall plugin', `Uninstall "${plugin.name}"?`, 'Uninstall'))) return;
                       const ok = await window.api.plugins.uninstall(plugin.dirPath);
-                      if (ok) {
-                        const list = await window.api.plugins.scan();
-                        setPlugins(list);
-                        closeTab('plugin-info://' + plugin.id);
-                      } else {
-                        alert('Failed to uninstall plugin');
+                      // Read the list again either way: it may be gone already.
+                      const list = await window.api.plugins.scan();
+                      setPlugins(list);
+                      if (list.some((p) => p.dirPath === plugin.dirPath)) {
+                        if (!ok) window.api.app.alert('Uninstall failed', `"${plugin.name}" could not be removed.`);
+                        return;
                       }
+                      forgetPlugin(plugin.id);
+                      closeTab('plugin-info://' + plugin.id);
+                      reloadPluginsSoon();
+                      addStatus(`Uninstalled ${plugin.name}`);
                     }}
                     onMarketplaceInstall={async (id, repo) => {
                       const result = await window.api.plugins.marketplaceInstall(id, repo);
-                      if (result.success) {
-                        const list = await window.api.plugins.scan();
-                        setPlugins(list);
-                        const path = 'plugin-info://marketplace-' + id;
-                        setTabs((prev) => {
-                          const tab = prev.find((t) => t.path === path);
-                          if (tab) {
-                            const data = JSON.stringify({ ...JSON.parse(tab.content), installed: true, dirPath: list.find((p) => p.id === id)?.dirPath || '' });
-                            return prev.map((t) => t.path === path ? { ...t, content: data, savedContent: data } : t);
-                          }
-                          return prev;
-                        });
-                      } else {
-                        alert('Install failed: ' + (result.error || ''));
-                      }
+                      if (result.success) pluginInstalled(id);
+                      else window.api.app.alert('Install failed', result.error || 'Unknown error');
                     }}
                   />
                 ) : (
@@ -938,7 +1197,7 @@ export default function App() {
           </div>
         )}
         <TerminalPanel visible={showTerminal} onToggle={() => setShowTerminal(false)} />
-        <ProblemsPanel problems={problems} onGoToLocation={goToLocation} visible={showProblems} onToggle={() => setShowProblems(false)} />
+        <ProblemsPanel problems={listedProblems} checking={checking} checkStatus={checkStatus} onGoToLocation={goToLocation} visible={showProblems} onToggle={() => setShowProblems(false)} />
       </div>
 
       <div className="ai-sidebar" style={{ width: aiWidth }}>
@@ -956,6 +1215,9 @@ export default function App() {
         line={editorLine} column={editorColumn} settings={settings} gitBranch={gitBranch}
         showAI={showAI} onToggleAI={() => setShowAI((v) => !v)}
         workspaceFolders={allRootFolders}
+        errors={listedProblems.filter((p) => p.severity === 'error').length}
+        warnings={listedProblems.filter((p) => p.severity === 'warning').length}
+        onToggleProblems={() => setShowProblems((v) => !v)}
       />
     </div>
   );

@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
-import type { MarketplacePlugin } from '../types';
+import type { MarketplacePlugin, PluginInfo } from '../types';
 
 interface Props {
-  onRefreshPlugins: () => void;
+  installed: PluginInfo[];
+  onInstalled: (id: string) => void;
   onOpenPlugin: (plugin: MarketplacePlugin) => void;
 }
 
-export default function MarketplacePanel({ onRefreshPlugins, onOpenPlugin }: Props) {
+export default function MarketplacePanel({ installed, onInstalled, onOpenPlugin }: Props) {
   const [plugins, setPlugins] = useState<MarketplacePlugin[]>([]);
   const [loading, setLoading] = useState(true);
   const [installing, setInstalling] = useState<string | null>(null);
@@ -27,10 +28,9 @@ export default function MarketplacePanel({ onRefreshPlugins, onOpenPlugin }: Pro
     try {
       const result = await window.api.plugins.marketplaceInstall(id, repo);
       if (result.success) {
-        setPlugins((prev) => prev.map((p) => p.id === id ? { ...p, installed: true } : p));
-        onRefreshPlugins();
+        onInstalled(id);
       } else {
-        alert(`Install failed: ${result.error}`);
+        window.api.app.alert('Install failed', result.error || 'Unknown error');
       }
     } catch {}
     setInstalling(null);
@@ -64,7 +64,7 @@ export default function MarketplacePanel({ onRefreshPlugins, onOpenPlugin }: Pro
                 <div className="marketplace-card-desc">{p.description}</div>
               </div>
               <div className="marketplace-card-actions" onClick={(e) => e.stopPropagation()}>
-                {p.installed ? (
+                {installed.some((i) => i.id === p.id) ? (
                   <button className="marketplace-installed-btn" disabled>Installed</button>
                 ) : (
                   <button

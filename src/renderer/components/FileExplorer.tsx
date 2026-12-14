@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { baseName, dirName, joinPath, relativePath } from '../utils/paths';
 import type { FileNode, GitFile } from '../types';
 
 let clipboard: { path: string; operation: 'copy' | 'cut' } | null = null;
@@ -17,6 +18,7 @@ interface Props {
   gitFiles: GitFile[];
   workspaceFolders?: string[];
   onSwitchRoot?: (path: string) => void;
+  onCloseRoot?: (path: string) => void;
   onOpenDiff?: (original: string, modified: string, title?: string) => void;
   diffCompare?: string | null;
   onSetDiffCompare?: (path: string | null) => void;
@@ -71,8 +73,8 @@ function FileIcon({ name, type }: { name: string; type: string }) {
 }
 
 function getGitStatus(path: string, gitFiles: GitFile[], rootPath: string): string {
-  const relative = path.replace(rootPath, '').replace(/^\//, '');
-  const file = gitFiles.find((f) => f.path === relative || f.path.endsWith('/' + relative));
+  const relative = relativePath(path, rootPath);
+  const file = gitFiles.find((f) => f.path === relative);
   return file ? file.status : '';
 }
 
@@ -95,7 +97,7 @@ function GitStatusIcon({ status }: { status: string }) {
 
 async function pasteTo(path: string, rootPath: string) {
   if (!clipboard) return;
-  const destPath = path + '/' + clipboard.path.split('/').pop();
+  const destPath = joinPath(path, baseName(clipboard.path));
   if (clipboard.operation === 'copy') {
     await window.api.fs.copyFile(clipboard.path, destPath);
   } else {
@@ -153,7 +155,7 @@ function TreeNode({
 
   const handleCreate = async () => {
     if (!newName) return;
-    const parent = isDir ? node.path : node.path.split('/').slice(0, -1).join('/');
+    const parent = isDir ? node.path : dirName(node.path);
     if (creating === 'file') await onCreateFile(parent, newName);
     else await onCreateDirectory(parent, newName);
     setCreating(null); setNewName(''); setExpanded(true);
@@ -175,9 +177,9 @@ function TreeNode({
 
   const handlePaste = async () => {
     if (!clipboard) return;
-    const destDir = isDir ? node.path : node.path.split('/').slice(0, -1).join('/') || rootPath;
-    const name = clipboard.path.split('/').pop()!;
-    const destPath = destDir + '/' + name;
+    const destDir = isDir ? node.path : dirName(node.path) || rootPath;
+    const name = baseName(clipboard.path);
+    const destPath = joinPath(destDir, name);
     if (clipboard.operation === 'copy') {
       await window.api.fs.copyFile(clipboard.path, destPath);
     } else {
@@ -311,8 +313,8 @@ export default function FileExplorer(props: Props) {
 
   const handleRootPaste = async () => {
     if (!clipboard) return;
-    const name = clipboard.path.split('/').pop()!;
-    const destPath = props.rootPath + '/' + name;
+    const name = baseName(clipboard.path);
+    const destPath = joinPath(props.rootPath, name);
     if (clipboard.operation === 'copy') {
       await window.api.fs.copyFile(clipboard.path, destPath);
       props.onRefresh();
@@ -329,10 +331,10 @@ export default function FileExplorer(props: Props) {
       className="file-explorer"
       onContextMenu={handleRootContextMenu}
     >
-      {wsFolders.length > 1 && (
+      {wsFolders.length > 0 && (
         <div className="workspace-section">
           <div className="workspace-section-title">
-            <span>Workspace ({wsFolders.length} folders)</span>
+            <span>Workspace ({wsFolders.length} {wsFolders.length === 1 ? 'folder' : 'folders'})</span>
           </div>
           {wsFolders.map((f) => (
             <div
@@ -343,7 +345,13 @@ export default function FileExplorer(props: Props) {
               <svg viewBox="0 0 16 16" width="12" height="12" fill="#dcb67a">
                 <path d="M.5 3.5a2 2 0 012-2h3.672a2 2 0 011.414.586l.828.828A2 2 0 009.828 3h3.672a2 2 0 012 2v7a2 2 0 01-2 2H2.5a2 2 0 01-2-2V3.5z" />
               </svg>
-              <span>{f.split('/').pop()}</span>
+              <span className="workspace-root-name" title={f}>{baseName(f)}</span>
+              <button className="workspace-root-remove" title="Close folder"
+                onClick={(e) => { e.stopPropagation(); props.onCloseRoot?.(f); }}>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+                  <path d="M4.646 4.646a.5.5 0 01.708 0L8 7.293l2.646-2.647a.5.5 0 01.708.708L8.707 8l2.647 2.646a.5.5 0 01-.708.708L8 8.707l-2.646 2.647a.5.5 0 01-.708-.708L7.293 8 4.646 5.354a.5.5 0 010-.708z" />
+                </svg>
+              </button>
             </div>
           ))}
         </div>

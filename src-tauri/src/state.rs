@@ -18,10 +18,17 @@ pub struct AppState {
     /// Keyed by `"{window label}:{terminal id}"`.
     pub terminals: Mutex<HashMap<String, Term>>,
     pub zoom: Mutex<HashMap<String, f64>>,
+    /// Names of the unsaved files in each window.
+    pub unsaved: Mutex<HashMap<String, Vec<String>>>,
+    /// Set while an "unsaved changes" question is on screen.
+    pub asking: Mutex<Option<()>>,
     pub http: reqwest::Client,
+    /// Never follows redirects, so an API key is not passed on to another site.
+    pub http_ai: reqwest::Client,
     pub registry_cache: tokio::sync::Mutex<Option<Vec<Value>>>,
-    /// Last API key written to the OS keyring, so unchanged keys are not rewritten.
-    pub saved_api_key: Mutex<Option<String>>,
+    /// The API keys in the OS keyring by provider, so unchanged keys are not
+    /// rewritten. None means a key is there but could not be read.
+    pub saved_api_keys: Mutex<HashMap<String, Option<String>>>,
     pub window_counter: AtomicUsize,
 }
 
@@ -32,14 +39,23 @@ impl AppState {
             .connect_timeout(Duration::from_secs(15))
             .build()
             .expect("failed to build HTTP client");
+        let http_ai = reqwest::Client::builder()
+            .user_agent(concat!("Patch/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("failed to build HTTP client");
         Self {
             roots: Mutex::default(),
             watchers: Mutex::default(),
             terminals: Mutex::default(),
             zoom: Mutex::default(),
+            unsaved: Mutex::default(),
+            asking: Mutex::default(),
             http,
+            http_ai,
             registry_cache: tokio::sync::Mutex::new(None),
-            saved_api_key: Mutex::default(),
+            saved_api_keys: Mutex::default(),
             window_counter: AtomicUsize::new(0),
         }
     }
@@ -60,6 +76,7 @@ impl AppState {
         self.roots.lock().unwrap().remove(label);
         self.watchers.lock().unwrap().remove(label);
         self.zoom.lock().unwrap().remove(label);
+        self.unsaved.lock().unwrap().remove(label);
         crate::terminal::kill_window_terminals(self, label);
     }
 }

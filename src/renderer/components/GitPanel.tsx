@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { GitFile } from '../types';
+import type { GitFile, GitLogin } from '../types';
 
 interface Props {
   rootPath: string;
@@ -16,10 +16,10 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
   const [loadingDiff, setLoadingDiff] = useState<string | null>(null);
   const statusTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const showStatus = useCallback((text: string) => {
+  const showStatus = useCallback((text: string, keep = false) => {
     setStatusText(text);
     if (statusTimer.current) clearTimeout(statusTimer.current);
-    statusTimer.current = setTimeout(() => setStatusText(''), 3000);
+    if (!keep) statusTimer.current = setTimeout(() => setStatusText(''), 3000);
   }, []);
 
   const loadDiff = useCallback(async (filePath: string, staged: boolean) => {
@@ -45,24 +45,42 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
   const doCommit = useCallback(async () => {
     if (!commitMsg.trim()) return;
     const result = await window.api.git.commit(rootPath, commitMsg.trim());
-    showStatus(result);
-    setCommitMsg('');
+    const failed = result.startsWith('Commit failed');
+    showStatus(result, failed);
+    if (!failed) setCommitMsg('');
     onRefresh();
     setDiff({});
     setDiffOpen(null);
   }, [rootPath, commitMsg, onRefresh, showStatus]);
 
-  const doPush = useCallback(async () => {
-    showStatus('Pushing...');
-    const result = await window.api.git.push(rootPath);
-    showStatus(result);
-  }, [rootPath, showStatus]);
+  // Logins are kept until the window closes, and never written to disk.
+  const logins = useRef<Record<string, GitLogin>>({});
+  const [loginFor, setLoginFor] = useState<{ action: 'push' | 'pull'; kind: 'https' | 'ssh'; host: string } | null>(null);
+  const [user, setUser] = useState('');
+  const [password, setPassword] = useState('');
 
-  const doPull = useCallback(async () => {
-    showStatus('Pulling...');
-    const result = await window.api.git.pull(rootPath);
-    showStatus(result);
-  }, [rootPath, showStatus]);
+  const sync = useCallback(async (action: 'push' | 'pull', login?: GitLogin) => {
+    setLoginFor(null);
+    showStatus(action === 'push' ? 'Pushing...' : 'Pulling...', true);
+    let result = await window.api.git[action](rootPath, login);
+    const known = result.needs && logins.current[result.needs.kind + result.needs.host];
+    if (result.needs && !login && known) {
+      login = known;
+      result = await window.api.git[action](rootPath, login);
+    }
+    if (result.needs) {
+      if (login) delete logins.current[login.kind + login.host];
+      setLoginFor({ action, ...result.needs });
+    } else if (result.ok && login) {
+      logins.current[login.kind + login.host] = login;
+    }
+    // Errors stay until the next action.
+    showStatus(result.message, !result.ok);
+    onRefresh();
+  }, [rootPath, showStatus, onRefresh]);
+
+  const doPush = () => sync('push');
+  const doPull = () => sync('pull');
 
   // A file can be in both lists: staged changes plus further unstaged edits.
   const staged = gitFiles.filter((f) => f.index && !' ?!'.includes(f.index));
@@ -109,6 +127,28 @@ export default function GitPanel({ rootPath, gitFiles, gitBranch, onRefresh }: P
       </div>
 
       {statusText && <div className="git-status-bar">{statusText}</div>}
+
+      {loginFor && (
+        <form className="git-login" onSubmit={(e) => {
+          e.preventDefault();
+          sync(loginFor.action, { kind: loginFor.kind, host: loginFor.host, user, password });
+          setPassword('');
+        }}>
+          <div>{loginFor.kind === 'https' ? `Log in to ${loginFor.host}` : `SSH key passphrase for ${loginFor.host}`}</div>
+          {loginFor.kind === 'https' && (
+            <input className="settings-text-input" placeholder="Username" value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
+          )}
+          <input className="settings-text-input" type="password" placeholder={loginFor.kind === 'https' ? 'Password or access token' : 'Passphrase'}
+            value={password} onChange={(e) => setPassword(e.target.value)} autoFocus={loginFor.kind === 'ssh'} />
+          {loginFor.kind === 'https' && <p className="settings-hint">GitHub needs an access token here, not your account password.</p>}
+          <div className="git-login-buttons">
+            <button type="submit" className="git-commit-btn" disabled={!password || (loginFor.kind === 'https' && !user)}>
+              {loginFor.action === 'push' ? 'Log in and push' : 'Log in and pull'}
+            </button>
+            <button type="button" className="git-commit-btn" onClick={() => { setLoginFor(null); setPassword(''); }}>Cancel</button>
+          </div>
+        </form>
+      )}
 
       <div className="git-section">
         <div className="git-section-title">Staged ({staged.length})</div>

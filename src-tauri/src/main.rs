@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod check;
+mod dialogs;
 mod fsops;
 mod git;
 mod menu;
@@ -59,6 +61,10 @@ fn app_set_title(window: WebviewWindow, title: String) -> Result<(), String> {
 }
 
 fn main() {
+    if git::run_as_askpass() {
+        return;
+    }
+
     // WebKitGTK's DMA-BUF renderer shows a blank white window on many Linux
     // GPU/driver setups (notably Wayland with AMD or NVIDIA). Turn it off
     // unless the user has chosen otherwise.
@@ -77,21 +83,36 @@ fn main() {
         })
         .on_menu_event(menu::handle)
         .on_window_event(|window, event| {
-            if let WindowEvent::Destroyed = event {
-                window.state::<AppState>().cleanup_window(window.label());
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let names = dialogs::unsaved(window.app_handle(), Some(window.label()));
+                    if names.is_empty() {
+                        return;
+                    }
+                    let Some(win) = window.app_handle().get_webview_window(window.label()) else { return };
+                    api.prevent_close();
+                    dialogs::ask_then(win, names, "Close", |w| {
+                        let _ = w.destroy();
+                    });
+                }
+                WindowEvent::Destroyed => window.state::<AppState>().cleanup_window(window.label()),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
             app_set_title,
             app_set_theme,
             frontend_log,
+            dialogs::app_confirm,
+            dialogs::app_alert,
+            dialogs::app_set_unsaved,
             fsops::dialog_open_folder,
             fsops::fs_get_file_tree,
             fsops::fs_read_file,
             fsops::fs_write_file,
             fsops::fs_create_file,
             fsops::fs_create_directory,
-            fsops::fs_delete_entry,
+            dialogs::fs_delete_entry,
             fsops::fs_rename_entry,
             fsops::fs_move_entry,
             fsops::fs_get_file_content,
@@ -113,6 +134,10 @@ fn main() {
             settings::ai_load_messages,
             settings::ai_save_messages,
             ai::ai_chat,
+            ai::ai_models,
+            check::check_syntax,
+            check::check_imports,
+            check::check_project,
             terminal::terminal_create,
             terminal::terminal_write,
             terminal::terminal_resize,

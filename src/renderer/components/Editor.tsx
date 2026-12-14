@@ -1,5 +1,7 @@
+import { modelPath, watchProblems } from '../utils/problems';
 import Editor, { DiffEditor } from '@monaco-editor/react';
-import type { OpenTab, EditorSettings, PluginInfo } from '../types';
+import { baseName } from '../utils/paths';
+import type { OpenTab, EditorSettings, PluginInfo, Problem } from '../types';
 import ImagePreview from './ImagePreview';
 
 interface Props {
@@ -7,7 +9,9 @@ interface Props {
   onChange: (path: string, content: string) => void;
   settings: EditorSettings;
   onCursorChange?: (line: number, col: number) => void;
+  onProblems?: (path: string, problems: Problem[]) => void;
   editorRef?: React.MutableRefObject<any>;
+  plugins?: PluginInfo[];
   pluginStates?: Record<string, boolean>;
   onPluginToggle?: (id: string, enabled: boolean) => void;
   onPluginUninstall?: (plugin: PluginInfo) => void;
@@ -28,7 +32,7 @@ function renderMarkdown(text: string) {
   return `<div class="md-content">${html}</div>`;
 }
 
-export default function MonacoEditor({ tab, onChange, settings, onCursorChange, editorRef, pluginStates, onPluginToggle, onPluginUninstall, onMarketplaceInstall }: Props) {
+export default function MonacoEditor({ tab, onChange, settings, onCursorChange, onProblems, editorRef, plugins, pluginStates, onPluginToggle, onPluginUninstall, onMarketplaceInstall }: Props) {
   if (tab.language === 'image') {
     return <ImagePreview src={tab.content} name={tab.name} />;
   }
@@ -37,17 +41,17 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
     let plugin: PluginInfo | null = null;
     let readme = '';
     let isMarketplace = false;
-    let marketplaceInstalled = false;
     let marketplaceRepo = '';
     try {
       const data = JSON.parse(tab.content);
       isMarketplace = data.isMarketplace === true;
-      marketplaceInstalled = data.installed === true;
       marketplaceRepo = data.repo || '';
       plugin = data as PluginInfo;
       readme = data.readme || '';
     } catch {}
     if (plugin) {
+      // Looked up every time, so the page always shows whether it is installed now.
+      const installed = plugins?.find((p) => p.id === plugin!.id);
       const enabled = pluginStates?.[plugin.id] !== false;
       return (
         <div className="plugin-detail">
@@ -63,7 +67,7 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
           {isMarketplace && (plugin as any).author && <p className="plugin-detail-description">Author: {(plugin as any).author}</p>}
           {plugin.description && <p className="plugin-detail-description">{plugin.description}</p>}
           <div className="plugin-detail-actions">
-            {isMarketplace && !marketplaceInstalled ? (
+            {isMarketplace && !installed ? (
               <button className="marketplace-install-btn" onClick={() => onMarketplaceInstall?.(plugin!.id, marketplaceRepo)}>
                 Install
               </button>
@@ -74,8 +78,8 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
                   <input type="checkbox" checked={enabled} onChange={(e) => onPluginToggle?.(plugin!.id, e.target.checked)} />
                   <span className="plugin-toggle-slider" />
                 </label>
-                {plugin.dirPath && (
-                  <button className="plugin-uninstall-btn" onClick={() => onPluginUninstall?.(plugin!)}>
+                {installed?.dirPath && (
+                  <button className="plugin-uninstall-btn" onClick={() => onPluginUninstall?.(installed)}>
                     <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
                       <path d="M6.5 1h3a.5.5 0 01.5.5v1H6v-1a.5.5 0 01.5-.5zM11 2.5v-1A1.5 1.5 0 009.5 0h-3A1.5 1.5 0 005 1.5v1H2.506a.58.58 0 00-.01 0H1.5a.5.5 0 000 1h.538l.853 10.66A2 2 0 004.885 16h6.23a2 2 0 001.994-1.84l.853-10.66h.538a.5.5 0 000-1h-1.5a.58.58 0 00-.01 0H11zm1.958 1l-.846 10.58a1 1 0 01-.997.92h-6.23a1 1 0 01-.997-.92L3.042 3.5h9.916zm-7.487 1a.5.5 0 01.528.47l.5 8.5a.5.5 0 01-.998.06L5 5.03a.5.5 0 01.47-.53zm5.058 0a.5.5 0 01.47.53l-.5 8.5a.5.5 0 11-.998-.06l.5-8.5a.5.5 0 01.528-.47z" />
                     </svg>
@@ -110,8 +114,8 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
       language = parsed.language || 'plaintext';
     } catch {}
     const parts = tab.path.replace('diff://', '').split('|<|');
-    const origName = parts[0]?.split('/').pop() || 'original';
-    const modName = parts[1]?.split('/').pop() || 'modified';
+    const origName = baseName(parts[0] || 'original');
+    const modName = baseName(parts[1] || 'modified');
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
         <div className="diff-header">
@@ -160,13 +164,15 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
     <Editor
       key={tab.path + tab.language + settings.theme}
       theme={settings.theme}
+      path={modelPath(tab.path)}
       language={tab.language}
       value={tab.content}
       onChange={(value) => {
-        if (!isOutput) onChange(tab.path, value || '');
+        if (!isOutput && !tab.readOnly) onChange(tab.path, value || '');
       }}
-      onMount={(editor) => {
+      onMount={(editor, monaco) => {
         if (editorRef) editorRef.current = editor;
+        if (onProblems) watchProblems(editor, monaco, tab.path, tab.language, onProblems);
         if (onCursorChange) {
           editor.onDidChangeCursorPosition((e) => {
             onCursorChange(e.position.lineNumber, e.position.column);
@@ -192,8 +198,8 @@ export default function MonacoEditor({ tab, onChange, settings, onCursorChange, 
         autoClosingQuotes: 'always',
         formatOnPaste: true,
         padding: { top: 8 },
-        readOnly: isOutput,
-        domReadOnly: isOutput,
+        readOnly: isOutput || !!tab.readOnly,
+        domReadOnly: isOutput || !!tab.readOnly,
       }}
     />
   );

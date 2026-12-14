@@ -1,3 +1,5 @@
+import { joinPath, relativePath } from '../utils/paths';
+
 interface Props {
   path: string;
   rootPath: string;
@@ -7,13 +9,12 @@ interface Props {
 export default function Breadcrumbs({ path, rootPath, onNavigate }: Props) {
   if (!path || !rootPath || path.startsWith('output://')) return null;
 
-  const relative = path.replace(rootPath, '') || '/';
-  const parts = relative.split('/').filter(Boolean);
+  const parts = relativePath(path, rootPath).split('/').filter(Boolean);
 
   const segments = [{ name: '•', path: rootPath }];
   let currentPath = rootPath;
   for (const part of parts) {
-    currentPath += '/' + part;
+    currentPath = joinPath(currentPath, part);
     segments.push({ name: part, path: currentPath });
   }
 

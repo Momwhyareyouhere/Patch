@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { AIChatMessage, AISettings, AIProvider } from '../types';
-import { PROVIDER_PRESETS } from '../types';
+import { needsKey, withProvider } from '../types';
 
 interface Props {
   settings: AISettings;
@@ -85,13 +85,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
 
   const handleProviderChange = (provider: AIProvider) => {
     if (!onSettingsChange) return;
-    const preset = PROVIDER_PRESETS[provider];
-    onSettingsChange({
-      ...settings,
-      provider,
-      endpoint: preset.endpoint,
-      model: preset.models[0] || settings.model,
-    });
+    onSettingsChange(withProvider(settings, provider));
   };
 
   return (
@@ -126,7 +120,7 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
               <path d="M8 10h8M8 14h5" strokeLinecap="round" />
             </svg>
             <p>Ask me anything about your code</p>
-            {!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'gemini' && (
+            {!settings.apiKey && needsKey(settings.provider) && settings.provider !== 'gemini' && (
               <p className="ai-panel-hint">
                 Set your {PROVIDER_LABELS[settings.provider]} API key in Settings → AI Configuration
               </p>
@@ -192,17 +186,17 @@ export default function AIPanel({ settings, rootPath, onSettingsChange, onInsert
         <textarea
           ref={inputRef}
           className="ai-textarea"
-          placeholder={settings.apiKey || settings.provider === 'ollama' ? 'Ask AI...' : 'Configure API key in Settings first...'}
+          placeholder={settings.apiKey || !needsKey(settings.provider) ? 'Ask AI...' : 'Configure API key in Settings first...'}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          disabled={loading || (!settings.apiKey && settings.provider !== 'ollama')}
+          disabled={loading || (!settings.apiKey && needsKey(settings.provider))}
         />
         <button
           className="ai-send-btn"
           onClick={sendMessage}
-          disabled={!input.trim() || loading || (!settings.apiKey && settings.provider !== 'ollama')}
+          disabled={!input.trim() || loading || (!settings.apiKey && needsKey(settings.provider))}
           title="Send (Enter)"
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">

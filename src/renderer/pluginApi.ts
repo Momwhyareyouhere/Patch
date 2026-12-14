@@ -111,7 +111,8 @@ export function executePluginCode(code: string, api: PatchAPI): boolean {
   }
 }
 
-export function executePluginModule(code: string, api: PatchAPI): boolean {
+/** Runs a plugin. Returns what stops it: its `deactivate`, or the function `activate` returned. */
+export function executePluginModule(code: string, api: PatchAPI): (() => void) | null {
   try {
     const stripped = code.replace(/^export\s+/gm, '');
     const fn = new Function('patch', `
@@ -119,12 +120,13 @@ export function executePluginModule(code: string, api: PatchAPI): boolean {
       var exports = module.exports;
       ${stripped};
       var activate = (typeof activate !== 'undefined') ? activate : (module.exports.activate || module.exports.default);
-      if (typeof activate === 'function') activate(patch);
+      var deactivate = (typeof deactivate !== 'undefined') ? deactivate : module.exports.deactivate;
+      var stop = (typeof activate === 'function') ? activate(patch) : null;
+      return typeof deactivate === 'function' ? deactivate : (typeof stop === 'function' ? stop : null);
     `);
-    fn(api);
-    return true;
+    return fn(api);
   } catch (e) {
     console.error('Plugin module execution error:', e);
-    return false;
+    return null;
   }
 }

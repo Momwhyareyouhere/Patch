@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::{State, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+use crate::dialogs::confirm;
 use crate::state::AppState;
 use crate::util::{err, no_window, shell_command, truncate_chars};
 
@@ -35,37 +35,48 @@ fn tools() -> Value {
     ])
 }
 
-/// Shows a native confirmation dialog on the window and waits for the answer.
-async fn confirm(window: &WebviewWindow, title: &str, message: String, ok: &str) -> bool {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    window
-        .dialog()
-        .message(message)
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(ok.into(), "Cancel".into()))
-        .parent(window)
-        .show(move |answer| {
-            let _ = tx.send(answer);
-        });
-    rx.await.unwrap_or(false)
-}
-
 fn arg<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
     args.get(name).and_then(Value::as_str).ok_or_else(|| format!("missing argument `{name}`"))
 }
 
-async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args: &Value) -> Result<String, String> {
-    let path = || -> Result<PathBuf, String> {
-        let p = PathBuf::from(arg(args, "path")?);
-        Ok(match root {
-            Some(root) if p.is_relative() => root.join(p),
-            _ => p,
-        })
+/// Resolves a path from the model, and whether it may be used without asking:
+/// it must be inside the open folder once links are followed, and neither it
+/// nor a folder it is in may be hidden (.git, .env and so on).
+fn locate(root: Option<&Path>, path: &str) -> (PathBuf, bool) {
+    let given = PathBuf::from(path);
+    let Some(root) = root else { return (given, false) };
+    let full = root.join(given);
+    let Ok(real_root) = root.canonicalize() else { return (full, false) };
+    let Some(real) = resolve(&full) else { return (full, false) };
+    let free = match real.strip_prefix(&real_root) {
+        Ok(rest) => !rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')),
+        Err(_) => false,
     };
+    (real, free)
+}
+
+/// Follows links in the part of the path that exists and appends the rest.
+fn resolve(path: &Path) -> Option<PathBuf> {
+    if let Ok(real) = path.canonicalize() {
+        return Some(real);
+    }
+    // A broken link would still be followed when written to.
+    if std::fs::symlink_metadata(path).is_ok() {
+        return None;
+    }
+    // `..` after a missing folder has no file name, so it ends up as None.
+    Some(resolve(path.parent()?)?.join(path.file_name()?))
+}
+
+async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args: &Value) -> Result<String, String> {
+    let path = || -> Result<(PathBuf, bool), String> { Ok(locate(root, arg(args, "path")?)) };
     match name {
         "read_file" => {
-            let bytes = tokio::fs::read(path()?).await.map_err(err)?;
+            let (p, free) = path()?;
+            if !free && !confirm(window, "Allow?", format!("The AI wants to read this file:\n\n{}", p.display()), "Allow").await {
+                return Err("The user did not allow this.".into());
+            }
+            let bytes = tokio::fs::read(&p).await.map_err(err)?;
             let text = String::from_utf8_lossy(&bytes);
             let lines: Vec<&str> = text.split('\n').collect();
             if lines.len() > 500 {
@@ -75,7 +86,10 @@ async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args:
             }
         }
         "write_file" => {
-            let p = path()?;
+            let (p, free) = path()?;
+            if !free && !confirm(window, "Allow?", format!("The AI wants to write this file:\n\n{}", p.display()), "Allow").await {
+                return Err("The user did not allow this.".into());
+            }
             let content = arg(args, "content")?;
             if let Some(parent) = p.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(err)?;
@@ -107,7 +121,11 @@ async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args:
             Ok(truncate_chars(&text, 2000))
         }
         "list_directory" => {
-            let mut entries = tokio::fs::read_dir(path()?).await.map_err(err)?;
+            let (p, free) = path()?;
+            if !free && !confirm(window, "Allow?", format!("The AI wants to list this folder:\n\n{}", p.display()), "Allow").await {
+                return Err("The user did not allow this.".into());
+            }
+            let mut entries = tokio::fs::read_dir(&p).await.map_err(err)?;
             let mut listing = Vec::new();
             while let Some(e) = entries.next_entry().await.map_err(err)? {
                 let is_dir = e.file_type().await.map(|t| t.is_dir()).unwrap_or(false);
@@ -117,13 +135,13 @@ async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args:
             Ok(if listing.is_empty() { "(empty directory)".into() } else { listing.join("\n") })
         }
         "delete_file" => {
-            let p = path()?;
+            let (p, _) = path()?;
             if !confirm(window, "Delete?", format!("The AI wants to delete this path:\n\n{}", p.display()), "Delete").await {
                 return Err("Deletion cancelled by user.".into());
             }
-            let meta = tokio::fs::symlink_metadata(&p).await.map_err(err)?;
-            if meta.is_dir() { tokio::fs::remove_dir_all(&p).await } else { tokio::fs::remove_file(&p).await }.map_err(err)?;
-            Ok(format!("Deleted: {}", p.display()))
+            let target = p.clone();
+            tauri::async_runtime::spawn_blocking(move || trash::delete(target)).await.map_err(err)?.map_err(err)?;
+            Ok(format!("Moved to the trash: {}", p.display()))
         }
         "launch_app" => {
             // This used to run the model's text through a shell without asking.
@@ -151,6 +169,9 @@ async fn run_tool(window: &WebviewWindow, root: Option<&Path>, name: &str, args:
         }
         "web_search" => {
             let query = arg(args, "query")?;
+            if !confirm(window, "Search the web?", format!("The AI wants to open a web search for:\n\n{query}"), "Search").await {
+                return Err("The user did not allow this.".into());
+            }
             let url = reqwest::Url::parse_with_params("https://www.google.com/search", &[("q", query)]).map_err(err)?;
             open::that_detached(url.as_str()).map_err(err)?;
             Ok(format!("Opened browser search for: {query}"))
@@ -181,21 +202,91 @@ impl Provider<'_> {
 }
 
 async fn call_api(state: &AppState, p: &Provider<'_>, body: &Value) -> Result<Value, String> {
-    let mut req = state.http.post(p.str("endpoint")).timeout(Duration::from_secs(120)).json(body);
-    match p.name {
-        "anthropic" => {
-            req = req.header("x-api-key", p.api_key).header("anthropic-version", "2023-06-01");
+    let endpoint = endpoint(p)?;
+    let mut body = body.clone();
+    // Newer models refuse some settings that older ones need. Leave out what
+    // the provider complains about and try again.
+    loop {
+        let req = state.http_ai.post(&endpoint).timeout(Duration::from_secs(120)).json(&body);
+        let res = with_key(req, p).send().await.map_err(|e| format!("Request failed: {e}"))?;
+        let status = res.status();
+        if status.is_success() {
+            return res.json().await.map_err(|e| format!("Invalid response: {e}"));
         }
-        "ollama" if p.api_key.is_empty() => {}
-        _ => req = req.bearer_auth(p.api_key),
-    }
-    let res = req.send().await.map_err(|e| format!("Request failed: {e}"))?;
-    let status = res.status();
-    if !status.is_success() {
         let text = res.text().await.unwrap_or_default();
+        if status.as_u16() == 400 && adjust(&mut body, &text) {
+            continue;
+        }
+        if status.as_u16() == 404 {
+            return Err(format!(
+                "The model \"{}\" was not found. Choose another one in Settings > Model > Show available models.\n\n{text}",
+                p.str("model")
+            ));
+        }
         return Err(format!("API error {}: {}", status.as_u16(), text));
     }
-    res.json().await.map_err(|e| format!("Invalid response: {e}"))
+}
+
+/// Changes a refused request. False if there is nothing to change.
+fn adjust(body: &mut Value, error: &str) -> bool {
+    let Some(body) = body.as_object_mut() else { return false };
+    if error.contains("max_completion_tokens") {
+        if let Some(max) = body.remove("max_tokens") {
+            body.insert("max_completion_tokens".into(), max);
+            return true;
+        }
+    }
+    error.contains("temperature") && body.remove("temperature").is_some()
+}
+
+fn endpoint(p: &Provider<'_>) -> Result<String, String> {
+    let mut endpoint = p.str("endpoint").trim().trim_end_matches('/').to_string();
+    if endpoint.is_empty() {
+        return Err("Set the API endpoint in Settings first.".into());
+    }
+    // Many servers only tell you their base address.
+    if p.name != "anthropic" && endpoint.ends_with("/v1") {
+        endpoint.push_str("/chat/completions");
+    }
+    Ok(endpoint)
+}
+
+fn with_key(req: reqwest::RequestBuilder, p: &Provider<'_>) -> reqwest::RequestBuilder {
+    match p.name {
+        "anthropic" => req.header("x-api-key", p.api_key).header("anthropic-version", "2023-06-01"),
+        _ if p.api_key.is_empty() => req,
+        _ => req.bearer_auth(p.api_key),
+    }
+}
+
+/// The models a provider offers right now.
+#[tauri::command]
+pub async fn ai_models(state: State<'_, AppState>, ai_settings: Value) -> Result<Vec<String>, String> {
+    let text = |k: &str| ai_settings.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let (name, api_key) = (text("provider"), text("apiKey"));
+    let p = Provider { settings: &ai_settings, name: &name, api_key: &api_key };
+    let endpoint = endpoint(&p)?;
+    let base = endpoint.strip_suffix("/chat/completions").or(endpoint.strip_suffix("/messages")).unwrap_or(&endpoint);
+    let req = state.http_ai.get(format!("{base}/models")).timeout(Duration::from_secs(20));
+    let res = with_key(req, &p).send().await.map_err(|e| format!("Request failed: {e}"))?;
+    let status = res.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            400 | 401 | 403 => format!("The provider refused the list ({}). Check your API key.", status.as_u16()),
+            code => format!("Could not get the list of models ({code})."),
+        });
+    }
+    let data: Value = res.json().await.map_err(|e| format!("Invalid response: {e}"))?;
+    let mut models: Vec<String> = data["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str())
+        .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
+        .collect();
+    models.sort();
+    models.dedup();
+    Ok(models)
 }
 
 fn system_prompt(p: &Provider<'_>, root: Option<&Path>) -> String {
@@ -206,24 +297,57 @@ fn system_prompt(p: &Provider<'_>, root: Option<&Path>) -> String {
     }
 }
 
-async fn chat_anthropic(state: &AppState, p: &Provider<'_>, messages: &[Value], root: Option<&Path>) -> Result<String, String> {
+async fn chat_anthropic(window: &WebviewWindow, state: &AppState, p: &Provider<'_>, messages: &[Value], root: Option<&Path>) -> Result<String, String> {
     let system = messages
         .iter()
         .find(|m| m["role"] == "system")
         .and_then(|m| m["content"].as_str())
         .map(str::to_string)
         .unwrap_or_else(|| system_prompt(p, root));
-    let chat: Vec<&Value> = messages.iter().filter(|m| m["role"] != "system").collect();
-    let body = json!({
-        "model": p.str("model"), "max_tokens": p.max_tokens(), "temperature": p.temperature(),
-        "system": system, "messages": chat,
-    });
-    let data = call_api(state, p, &body).await?;
-    let text: Vec<&str> = data["content"]
+    let mut msgs: Vec<Value> = messages.iter().filter(|m| m["role"] != "system").cloned().collect();
+    let tools: Vec<Value> = tools()
         .as_array()
-        .map(|blocks| blocks.iter().filter_map(|b| b["text"].as_str()).collect())
-        .unwrap_or_default();
-    Ok(if text.is_empty() { "(no response)".into() } else { text.join("\n") })
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            let f = &t["function"];
+            json!({ "name": f["name"], "description": f["description"], "input_schema": f["parameters"] })
+        })
+        .collect();
+    for round in 0..MAX_TOOL_ROUNDS {
+        // No temperature: current Claude models refuse requests that set it.
+        let mut body = json!({ "model": p.str("model"), "max_tokens": p.max_tokens(), "messages": msgs });
+        if !system.is_empty() {
+            body["system"] = json!(system);
+        }
+        if p.tools_enabled() {
+            body["tools"] = json!(tools);
+            if round + 1 == MAX_TOOL_ROUNDS {
+                // The last round has to be an answer.
+                body["tool_choice"] = json!({ "type": "none" });
+            }
+        }
+        let data = call_api(state, p, &body).await?;
+        let blocks = data["content"].as_array().cloned().unwrap_or_default();
+        let text = blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+        match data["stop_reason"].as_str() {
+            Some("tool_use") => {}
+            Some("refusal") => return Ok("Claude declined to answer this.".into()),
+            Some("max_tokens") => return Ok(format!("{text}\n\n(The answer was cut off. Raise Max Tokens in Settings.)").trim().to_string()),
+            _ => return Ok(if text.is_empty() { "(no response)".into() } else { text }),
+        }
+        // All results go back in one message, and the reply goes back unchanged.
+        let mut results = Vec::new();
+        for call in blocks.iter().filter(|b| b["type"] == "tool_use") {
+            let result = run_tool(window, root, call["name"].as_str().unwrap_or(""), &call["input"]).await;
+            let failed = result.is_err();
+            let output = result.unwrap_or_else(|e| format!("Error: {e}"));
+            results.push(json!({ "type": "tool_result", "tool_use_id": call["id"], "content": output, "is_error": failed }));
+        }
+        msgs.push(json!({ "role": "assistant", "content": blocks }));
+        msgs.push(json!({ "role": "user", "content": results }));
+    }
+    Ok("(stopped after too many tool calls)".into())
 }
 
 async fn chat_openai(window: &WebviewWindow, state: &AppState, p: &Provider<'_>, messages: Vec<Value>, root: Option<&Path>) -> Result<String, String> {
@@ -276,7 +400,7 @@ pub async fn ai_chat(
     let name = ai_settings.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
     let api_key = ai_settings.get("apiKey").and_then(Value::as_str).unwrap_or("").to_string();
 
-    if api_key.is_empty() && name != "ollama" {
+    if api_key.is_empty() && name != "ollama" && name != "custom" {
         if name == "gemini" {
             return Ok("Gemini requires a free API key. Get one at https://aistudio.google.com/app/apikey".into());
         }
@@ -286,7 +410,7 @@ pub async fn ai_chat(
     let provider = Provider { settings: &ai_settings, name: &name, api_key: &api_key };
     let root = root_path.map(PathBuf::from);
     let result = if name == "anthropic" {
-        chat_anthropic(&state, &provider, &messages, root.as_deref()).await
+        chat_anthropic(&window, &state, &provider, &messages, root.as_deref()).await
     } else {
         chat_openai(&window, &state, &provider, messages, root.as_deref()).await
     };
@@ -297,4 +421,40 @@ pub async fn ai_chat(
         }
         msg
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refused_settings_are_left_out() {
+        let mut body = json!({ "temperature": 0.7, "max_tokens": 5 });
+        assert!(adjust(&mut body, "Use 'max_completion_tokens' instead."));
+        assert!(adjust(&mut body, "'temperature' does not support 0.7"));
+        assert_eq!(body, json!({ "max_completion_tokens": 5 }));
+        assert!(!adjust(&mut body, "temperature max_completion_tokens"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_plain_files_in_the_folder_are_free() {
+        let base = std::env::temp_dir().join(format!("patch-ai-test-{}", std::process::id()));
+        let root = base.join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(base.join("secret"), "x").unwrap();
+        std::fs::write(root.join("src/a.rs"), "x").unwrap();
+        std::os::unix::fs::symlink(&base, root.join("out")).unwrap();
+        std::os::unix::fs::symlink(base.join("missing"), root.join("broken")).unwrap();
+        let free = |p: &str| locate(Some(&root), p).1;
+        assert!(free("src/a.rs"));
+        assert!(free("new/deep/file.rs"));
+        assert!(free("src/../src/a.rs"));
+        assert!(free(root.join("src/a.rs").to_str().unwrap()));
+        for p in ["../secret", "/etc/passwd", "out/secret", "out/new", "broken", ".env", ".git/hooks/x", "new/../../secret", "src/../../secret"] {
+            assert!(!free(p), "{p}");
+        }
+        assert!(!locate(None, "a").1);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

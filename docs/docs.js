@@ -3,7 +3,7 @@ document.getElementById('themeBtn').onclick = () => {
   try { localStorage.setItem('docs-theme', light ? 'light' : 'dark'); } catch {}
 };
 
-// Show the newest release. If GitHub can't be reached, the links in the page stay as they are.
+// Show the newest release. If GitHub can't be reached, the links go to its release page instead.
 fetch('https://api.github.com/repos/Momwhyareyouhere/Patch/releases/latest')
   .then((r) => r.json())
   .then((rel) => {
@@ -14,6 +14,9 @@ fetch('https://api.github.com/repos/Momwhyareyouhere/Patch/releases/latest')
       a.textContent = f.name;
       const mb = f.size / 1e6;
       a.closest('tr').lastElementChild.textContent = (mb < 10 ? mb.toFixed(1) : Math.round(mb)) + ' MB';
+    }
+    for (const el of document.querySelectorAll('[data-file]')) {
+      el.textContent = rel.assets.find((f) => f.name.endsWith(el.dataset.file)).name;
     }
     document.getElementById('ver').textContent = rel.tag_name.replace('v', '');
   })

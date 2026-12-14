@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { baseName } from '../utils/paths';
 import type { OpenTab, EditorSettings } from '../types';
 
 interface Props {
@@ -12,9 +13,12 @@ interface Props {
   showAI: boolean;
   onToggleAI: () => void;
   workspaceFolders?: string[];
+  errors: number;
+  warnings: number;
+  onToggleProblems: () => void;
 }
 
-export default function StatusBar({ statusText, tab, rootPath, line, column, settings, gitBranch, showAI, onToggleAI, workspaceFolders }: Props) {
+export default function StatusBar({ statusText, tab, rootPath, line, column, settings, gitBranch, showAI, onToggleAI, workspaceFolders, errors, warnings, onToggleProblems }: Props) {
   const [time, setTime] = useState(new Date());
 
   useEffect(() => {
@@ -69,9 +73,13 @@ export default function StatusBar({ statusText, tab, rootPath, line, column, set
         {rootPath && (
           <>
             {tab && <span className="status-separator" />}
-            <span className="status-item" title={rootPath}>{rootPath.split('/').pop()}{workspaceFolders && workspaceFolders.length > 1 ? ` +${workspaceFolders.length - 1}` : ''}</span>
+            <span className="status-item" title={rootPath}>{baseName(rootPath)}{workspaceFolders && workspaceFolders.length > 1 ? ` +${workspaceFolders.length - 1}` : ''}</span>
           </>
         )}
+        <span className="status-separator" />
+        <button className="status-btn" onClick={onToggleProblems} title="Problems (Ctrl+Shift+M)">
+          ✕ {errors}&nbsp;&nbsp;⚠ {warnings}
+        </button>
         <span className="status-separator" />
         <button className={`status-btn ${showAI ? 'active' : ''}`} onClick={onToggleAI} title="Toggle AI Chat (Ctrl+K I)">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor">

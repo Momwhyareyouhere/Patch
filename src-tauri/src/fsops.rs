@@ -24,6 +24,9 @@ pub struct FileInfo {
     language: String,
     path: String,
     name: String,
+    /// Not valid UTF-8: shown, but saving it would damage the file.
+    #[serde(rename = "readOnly")]
+    read_only: bool,
 }
 
 #[derive(Serialize)]
@@ -94,7 +97,7 @@ pub fn language_for(path: &Path) -> &'static str {
         ".scss" => "scss",
         ".less" => "less",
         ".md" => "markdown",
-        ".py" => "python",
+        ".py" | ".pyw" | ".pyi" => "python",
         ".rs" => "rust",
         ".go" => "go",
         ".java" => "java",
@@ -113,6 +116,22 @@ pub fn language_for(path: &Path) -> &'static str {
         ".pl" => "perl",
         ".r" => "r",
         ".png" | ".jpg" | ".jpeg" | ".gif" | ".ico" | ".webp" | ".bmp" => "image",
+        _ => "plaintext",
+    }
+}
+
+/// The language of a script without an extension, from its `#!` line.
+fn language_of_script(content: &str) -> &'static str {
+    let Some(line) = content.lines().next().filter(|l| l.starts_with("#!")) else { return "plaintext" };
+    let program = line.rsplit(['/', ' ']).find(|w| !w.is_empty() && !w.starts_with('-')).unwrap_or("");
+    match program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "python" => "python",
+        "sh" | "bash" | "dash" | "zsh" => "shell",
+        "node" => "javascript",
+        "ruby" => "ruby",
+        "perl" => "perl",
+        "lua" | "luajit" => "lua",
+        "php" => "php",
         _ => "plaintext",
     }
 }
@@ -138,17 +157,35 @@ pub async fn fs_read_file(file_path: String) -> Result<FileInfo, String> {
         if let Some(mime) = image_mime(&path) {
             let bytes = std::fs::read(&path).map_err(err)?;
             let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-            return Ok(FileInfo { content: format!("data:{mime};base64,{data}"), language: "image".into(), path: file_path, name });
+            return Ok(FileInfo { content: format!("data:{mime};base64,{data}"), language: "image".into(), path: file_path, name, read_only: true });
         }
         let bytes = std::fs::read(&path).map_err(err)?;
-        let content = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        Ok(FileInfo { content, language: language_for(&path).into(), path: file_path, name })
+        let (content, read_only) = match String::from_utf8(bytes) {
+            Ok(text) => (text, false),
+            Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+        };
+        let language = match language_for(&path) {
+            "plaintext" => language_of_script(&content),
+            known => known,
+        };
+        Ok(FileInfo { content, language: language.into(), path: file_path, name, read_only })
     })
     .await
 }
 
 #[tauri::command]
-pub async fn fs_write_file(file_path: String, content: String) -> Result<bool, String> {
+pub async fn fs_write_file(file_path: String, content: String, expected: Option<String>) -> Result<bool, String> {
+    if let Some(expected) = expected {
+        // `expected` is what the editor last saw on disk. Refuse to overwrite anything else.
+        let unchanged = match tokio::fs::read(&file_path).await {
+            Ok(now) => now == expected.as_bytes() || now == content.as_bytes(),
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => return Err(err(e)),
+        };
+        if !unchanged {
+            return Err("CHANGED_ON_DISK".into());
+        }
+    }
     tokio::fs::write(&file_path, content).await.map_err(err)?;
     Ok(true)
 }
@@ -177,21 +214,6 @@ pub async fn fs_create_directory(parent_path: String, name: String) -> Result<En
     let path = Path::new(&parent_path).join(&name);
     tokio::fs::create_dir_all(&path).await.map_err(err)?;
     Ok(EntryRef { path: path_str(&path), name })
-}
-
-#[tauri::command]
-pub async fn fs_delete_entry(entry_path: String) -> Result<bool, String> {
-    let meta = match tokio::fs::symlink_metadata(&entry_path).await {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(true),
-        Err(e) => return Err(err(e)),
-    };
-    if meta.is_dir() {
-        tokio::fs::remove_dir_all(&entry_path).await.map_err(err)?;
-    } else {
-        tokio::fs::remove_file(&entry_path).await.map_err(err)?;
-    }
-    Ok(true)
 }
 
 #[tauri::command]
@@ -247,7 +269,7 @@ pub async fn fs_move_entry(src_path: String, dest_dir: String) -> Result<EntryRe
 #[tauri::command]
 pub async fn fs_get_file_content(file_path: String) -> Result<String, String> {
     let bytes = tokio::fs::read(&file_path).await.map_err(err)?;
-    Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    String::from_utf8(bytes).map_err(|_| "This is not a UTF-8 text file".into())
 }
 
 /// "name.ext" → "name copy.ext", "name copy 2.ext", ... until the name is free.
@@ -287,4 +309,35 @@ pub async fn fs_copy_file(src: String, dest: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn fs_is_directory(path: String) -> bool {
     tokio::fs::metadata(&path).await.map(|m| m.is_dir()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saving_never_overwrites_other_changes() {
+        tauri::async_runtime::block_on(async {
+            let dir = std::env::temp_dir().join(format!("patch-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("a.txt");
+            let path = path_str(&file);
+            let save = |text: &str, expected: Option<&str>| fs_write_file(path.clone(), text.into(), expected.map(Into::into));
+
+            std::fs::write(&file, "one").unwrap();
+            assert!(save("two", Some("one")).await.is_ok());
+            assert_eq!(save("three", Some("one")).await.unwrap_err(), "CHANGED_ON_DISK");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+            assert!(save("three", None).await.is_ok());
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(save("four", Some("three")).await.unwrap_err(), "CHANGED_ON_DISK");
+
+            std::fs::write(&file, [b'x', 0xe9]).unwrap();
+            assert!(fs_read_file(path.clone()).await.unwrap().read_only);
+            assert!(fs_get_file_content(path.clone()).await.is_err());
+            std::fs::write(&file, "é").unwrap();
+            assert!(!fs_read_file(path.clone()).await.unwrap().read_only);
+            std::fs::remove_dir_all(&dir).unwrap();
+        });
+    }
 }

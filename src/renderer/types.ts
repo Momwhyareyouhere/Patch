@@ -12,9 +12,12 @@ export interface OpenTab {
   content: string;
   savedContent: string;
   isDirty: boolean;
+  /** Can be viewed but not saved (images, files that are not UTF-8). */
+  readOnly?: boolean;
 }
 
 export interface FileInfo {
+  readOnly: boolean;
   content: string;
   language: string;
   path: string;
@@ -55,33 +58,33 @@ export const PROVIDER_PRESETS: Record<AIProvider, AIProviderPreset> = {
   openai: {
     label: 'OpenAI',
     endpoint: 'https://api.openai.com/v1/chat/completions',
-    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo'],
+    models: ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-4o'],
     keyPlaceholder: 'sk-...',
   },
   anthropic: {
     label: 'Anthropic',
     endpoint: 'https://api.anthropic.com/v1/messages',
-    models: ['claude-3-opus-20240229', 'claude-3-sonnet-20240229', 'claude-3-haiku-20240307', 'claude-3-5-sonnet-20240620'],
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
     keyPlaceholder: 'sk-ant-...',
     anthropicFormat: true,
   },
   openrouter: {
     label: 'OpenRouter',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    models: ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'google/gemini-pro-1.5', 'meta-llama/llama-3.1-70b'],
+    models: ['openai/gpt-6-luna', 'anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5', 'google/gemini-3.8-flash', 'deepseek/deepseek-v4.1-flash'],
     keyPlaceholder: 'sk-or-...',
   },
   gemini: {
     label: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    models: ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-pro', 'gemini-1.5-flash'],
+    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-argon'],
     keyPlaceholder: 'AIza... from https://aistudio.google.com/app/apikey',
     noKeyRequired: false,
   },
   deepseek: {
     label: 'DeepSeek',
     endpoint: 'https://api.deepseek.com/v1/chat/completions',
-    models: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-flash-free'],
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
     keyPlaceholder: 'sk-... from https://platform.deepseek.com/api_keys',
     noKeyRequired: false,
   },
@@ -101,7 +104,13 @@ export const PROVIDER_PRESETS: Record<AIProvider, AIProviderPreset> = {
 
 export interface AISettings {
   provider: AIProvider;
+  /** The key for the current address. */
   apiKey: string;
+  /** Every key, by `keyName`. */
+  apiKeys: Record<string, string>;
+  /** The address and model last used with each provider. */
+  endpoints: Partial<Record<AIProvider, string>>;
+  models: Partial<Record<AIProvider, string>>;
   endpoint: string;
   model: string;
   systemPrompt: string;
@@ -139,6 +148,11 @@ export interface EditorSettings {
   recentFolders: string[];
   workspaceFolders: string[];
   zenMode: boolean;
+  disabledPlugins: string[];
+  /** Whether a folder's own code may run to check it. Missing means not asked yet. */
+  trustedFolders: Record<string, boolean>;
+  /** SHA-256 of the code the user allowed, by plugin id. */
+  approvedPlugins: Record<string, string>;
   ai: AISettings;
 }
 
@@ -158,11 +172,17 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   recentFolders: [],
   workspaceFolders: [],
   zenMode: false,
+  disabledPlugins: [],
+  trustedFolders: {},
+  approvedPlugins: {},
   ai: {
     provider: 'openai',
     apiKey: '',
+    apiKeys: {},
+    endpoints: {},
+    models: {},
     endpoint: 'https://api.openai.com/v1/chat/completions',
-    model: 'gpt-4o',
+    model: 'gpt-6-luna',
     systemPrompt: 'You are a concise AI coding assistant. Do the task and reply in as few words as possible. Never include "how to run" instructions, feature lists, pleasantries, or follow-up questions like "let me know if you want changes". Just state what was done and show the relevant code if needed. Use markdown only for code blocks — no headings, no lists, no formatting fluff.',
     temperature: 0.7,
     maxTokens: 4096,
@@ -284,15 +304,20 @@ export interface Api {
     setTitle: (title: string) => Promise<void>;
     /** Theme for native parts: dropdown lists, dialogs and the menu bar. */
     setTheme: (dark: boolean) => Promise<void>;
+    confirm: (title: string, message: string, ok: string) => Promise<boolean>;
+    alert: (title: string, message: string) => Promise<void>;
+    setUnsaved: (names: string[]) => Promise<void>;
   };
   dialog: { openFolder: () => Promise<string | null> };
   fs: {
     getFileTree: (dirPath: string, showHidden?: boolean) => Promise<FileNode[]>;
     readFile: (filePath: string) => Promise<FileInfo>;
-    writeFile: (filePath: string, content: string) => Promise<boolean>;
+    /** With `expected`, fails with CHANGED_ON_DISK if the file no longer holds that text. */
+    writeFile: (filePath: string, content: string, expected?: string) => Promise<boolean>;
     createFile: (dirPath: string, name: string) => Promise<{ path: string; name: string }>;
     createDirectory: (parentPath: string, name: string) => Promise<{ path: string; name: string }>;
-    deleteEntry: (entryPath: string) => Promise<boolean>;
+    /** Moves to the trash unless `permanent`. */
+    deleteEntry: (entryPath: string, permanent?: boolean) => Promise<boolean>;
     renameEntry: (oldPath: string, newName: string) => Promise<{ path: string; name: string }>;
     moveEntry: (srcPath: string, destDir: string) => Promise<{ path: string; name: string }>;
     searchFiles: (rootPath: string, query: string, pattern: string, options?: SearchOptions) => Promise<SearchResult[]>;
@@ -310,8 +335,15 @@ export interface Api {
     unstage: (dir: string, filePath: string) => Promise<boolean>;
     commit: (dir: string, message: string) => Promise<string>;
     diff: (dir: string, filePath: string, staged: boolean) => Promise<string>;
-    push: (dir: string) => Promise<string>;
-    pull: (dir: string) => Promise<string>;
+    push: (dir: string, login?: GitLogin) => Promise<GitResult>;
+    pull: (dir: string, login?: GitLogin) => Promise<GitResult>;
+  };
+  check: {
+    syntax: (filePath: string, language: string, content: string) => Promise<FoundProblem[]>;
+    /** Returns the imports that don't exist. */
+    imports: (filePath: string, imports: string[]) => Promise<string[]>;
+    /** Checks the whole folder. Without trust, only what can't run its code. */
+    project: (root: string, trusted: boolean) => Promise<ProjectCheck>;
   };
   settings: {
     load: () => Promise<EditorSettings>;
@@ -327,6 +359,8 @@ export interface Api {
   };
   ai: {
     chat: (messages: AIChatMessage[], settings: AISettings, rootPath?: string | null) => Promise<string>;
+    /** The models the provider offers right now. */
+    models: (aiSettings: AISettings) => Promise<string[]>;
     loadMessages: () => Promise<any[]>;
     saveMessages: (messages: any[]) => Promise<void>;
   };
@@ -351,4 +385,89 @@ export interface Api {
 
 declare global {
   interface Window { api: Api; }
+}
+
+/**
+ * Where a key is stored. A key belongs to the site it was entered for, so it
+ * is never sent to another address.
+ */
+export function keyName(provider: AIProvider, endpoint: string): string {
+  const site = (url: string) => {
+    try { return new URL(url).origin; } catch { return url.trim(); }
+  };
+  const preset = PROVIDER_PRESETS[provider].endpoint;
+  return preset && site(endpoint) === site(preset) ? provider : `${provider}@${site(endpoint)}`;
+}
+
+/** Changes the address, and with it the key. */
+export function withEndpoint(ai: AISettings, endpoint: string): AISettings {
+  return {
+    ...ai, endpoint,
+    endpoints: { ...ai.endpoints, [ai.provider]: endpoint },
+    apiKey: ai.apiKeys[keyName(ai.provider, endpoint)] || '',
+  };
+}
+
+export function withKey(ai: AISettings, apiKey: string): AISettings {
+  return { ...ai, apiKey, apiKeys: { ...ai.apiKeys, [keyName(ai.provider, ai.endpoint)]: apiKey } };
+}
+
+/** Switches provider together with its address, model and key. */
+export function withProvider(ai: AISettings, provider: AIProvider): AISettings {
+  const preset = PROVIDER_PRESETS[provider];
+  const next = {
+    ...ai, provider,
+    endpoints: { ...ai.endpoints, [ai.provider]: ai.endpoint },
+    models: { ...ai.models, [ai.provider]: ai.model },
+  };
+  next.model = next.models[provider] || preset.models[0] || ai.model;
+  return withEndpoint(next, next.endpoints[provider] || preset.endpoint);
+}
+
+/** Models that were shut down, so saved settings may still name them. */
+const RETIRED = /^(gemini-(1|2\.0)|deepseek-(chat|reasoner|v4-flash-free)$|claude-3-|google\/gemini-pro-1|anthropic\/claude-3\.5|meta-llama\/llama-3\.1-70b$)/;
+
+/** Replaces shut-down models, but only at the provider's own address. */
+function withoutRetired(ai: AISettings): AISettings {
+  const models = Object.fromEntries(Object.entries(ai.models).filter(([, m]) => !RETIRED.test(m || '')));
+  const own = keyName(ai.provider, ai.endpoint) === ai.provider;
+  const model = own && RETIRED.test(ai.model) ? PROVIDER_PRESETS[ai.provider].models[0] : ai.model;
+  return { ...ai, models, model };
+}
+
+/** Picks the key for the current address. Older settings had one key, used for that address. */
+export function withLoadedKeys(loaded: AISettings): AISettings {
+  const ai = withoutRetired(loaded);
+  const name = keyName(ai.provider, ai.endpoint);
+  return withEndpoint(ai.apiKey && !ai.apiKeys[name] ? withKey(ai, ai.apiKey) : ai, ai.endpoint);
+}
+
+/** Your own server may not need a key. */
+export const needsKey = (provider: AIProvider) => provider !== 'ollama' && provider !== 'custom';
+
+export interface GitLogin {
+  kind: 'https' | 'ssh';
+  host: string;
+  user: string;
+  password: string;
+}
+
+export interface GitResult {
+  ok: boolean;
+  message: string;
+  /** Set when Git needs a password. */
+  needs: { kind: 'https' | 'ssh'; host: string } | null;
+}
+
+export interface FoundProblem {
+  line: number;
+  column: number;
+  message: string;
+  warning: boolean;
+}
+
+export interface ProjectCheck {
+  problems: { file_path: string; line: number; column: number; message: string; severity: 'error' | 'warning' }[];
+  needs_trust: string[];
+  failed: string[];
 }
